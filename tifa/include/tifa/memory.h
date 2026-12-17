@@ -290,6 +290,9 @@ struct EntityRecord {
   // went against the name).
   bool doubted = false;
   std::string doubt_rival;
+  // q45h (the user, 17 December): who said the no that put the name in doubt (kSomeoneSaid: a person, not known
+  // which); kNoEntity: her own sources. Such a doubt is settled only by a person (a name told, a thanks).
+  EntityId doubted_by = kNoEntity;
   // Quest 17: the specific kind it is an instance of (Memory::kinds; -1 a
   // person, or not sorted yet), and, for a record found to be a copy of a
   // thing she already knew, the record it was merged into: such a record is
@@ -616,6 +619,7 @@ struct StoreStats {
 class Memory {
  public:
   Memory();
+  bool copies_keep_place = true;  // q45h (Mind::set_no_places_from_nowhere): a merge takes a copy's place only if the copy was seen
   bool moves_seen_only = false;  // Quest 28 (Mind::set_still_things): her kinds count a thing's moves by what she saw, not by `missed`
   ~Memory();
   Memory(const Memory&) = delete;

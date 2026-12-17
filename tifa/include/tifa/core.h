@@ -17,6 +17,7 @@ using EntityId = std::int32_t;
 using QualityId = std::int32_t;
 using PlaceId = std::int32_t;
 constexpr EntityId kNoEntity = -1;
+constexpr EntityId kSomeoneSaid = -2;  // q45h: a person said it, not known which (a doubt from a memory before q45h)
 
 // One quality of a thing, as the senses report it.
 // Symbolic qualities carry a tag ("shape" = "box"); numeric ones carry a

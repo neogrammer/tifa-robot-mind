@@ -17537,6 +17537,50 @@ tifa::EntityId stood_by_advisor_and_eyes(HandBody& b, const char* kind, bool car
   return box;
 }
 
+#ifndef Q45E_MIND
+// q45h (the user, 17 December). His q45e run, 19:02: asleep, a study of her picture made the silver box a sink again,
+// undoing the doubt Pat's no had put on it. A person's no is for a person to settle.
+TEST(a_doubt_from_a_persons_no_is_not_settled_by_a_study_only_by_a_person) {
+  for (int on = 0; on < 2; ++on) {
+    HandBody b(71, 0.4f);
+    b.m.set_person_nos_hold(on == 1);
+    b.advisor = b.advisor_sees = b.matcher = b.reader = true;
+    b.add(shaped_thing_at(5.9f, 5.f, 0.45f, "box", "silver"));
+    const tifa::EntityId box = stood_by_advisor_and_eyes(b, "stove");
+    CHECK(box != tifa::kNoEntity);
+    if (box == tifa::kNoEntity) return;
+    auto& e = b.m.memory().tag(box);
+    const std::string pic = e.picture;
+    b.docked = true;
+    b.battery = 50.f;
+    for (int k = 0; k < 60 && b.sent.empty(); ++k) b.see();
+    b.read = tifa::study_pages("cabinet", pic, false, false);
+    b.see();
+    CHECK_MSG(e.doubted, b.m.journal().tail(6));
+    e.doubted_by = tifa::kSomeoneSaid;  // as a no from someone would have it
+    if (on) {  // kept in her memory file
+      const std::string path = "tifa-test-doubt-by.json";
+      std::string err;
+      CHECK_MSG(b.m.save(path, err), err);
+      auto woken = tifa::Mind::load(path, err);
+      CHECK(woken != nullptr && woken->memory().tag(box).doubted_by == tifa::kSomeoneSaid);
+      std::remove(path.c_str());
+    }
+    for (int k = 0; k < 60 && b.sent.size() < 2; ++k) b.see();
+    CHECK_MSG(b.sent.size() == 2, b.m.journal().tail(6));
+    b.read = tifa::study_pages("stove", pic, false, false);
+    b.see();
+    if (on) {
+      CHECK_MSG(e.called == "stove" && e.doubted && b.m.doubts_held() == 0 && b.m.doubts_kept_for_a_person() == 1, b.m.journal().tail(6));
+      CHECK(b.m.journal().contains("a study of my picture gives a stove again, but someone said no to the silver stove: only a person can settle that, so I am still not sure it is a stove"));
+    } else {
+      CHECK_MSG(!e.doubted && b.m.doubts_held() == 1 && b.m.doubts_kept_for_a_person() == 0, b.m.journal().tail(6));
+    }
+  }
+}
+
+#endif
+
 TEST(a_name_two_sources_agree_on_is_kept_but_doubtful_when_one_study_disagrees_and_the_next_source_settles_it) {
   // 21 November (the user, after her run with q31b, where the study in her
   // sleep made the small green ball her advisor and her eyes both called a
@@ -22719,6 +22763,48 @@ TEST(a_memory_from_before_q45f_takes_the_sink_word_up_once_more_and_doubts_the_n
   m4.set_nos_name_first(false);
   CHECK_MSG(m4.restore(before, err), err);
   CHECK(m4.uses_taken_up() == 0);
+}
+#endif
+
+#ifndef Q45E_MIND
+// q45h: six of her records had their place at 0, 0 (a "sink" shown to Pat for washing hands among them): a copy merged
+// away before (never seen since, its place 0, 0) was taken as "the later sighting" where her clock had gone below 0.
+TEST(a_merge_takes_no_place_from_a_copy_never_seen_and_a_thing_at_0_0_is_no_answer_to_a_need) {
+  for (int on = 0; on < 2; ++on) {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_crate(10.f, 4.f));
+    world.add(sim::make_radio(13.f, 8.f));
+    tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+    mind.set_no_places_from_nowhere(on == 1);
+    run(world, mind, 3);
+    const tifa::EntityId crate = entity_named(mind, world, "crate"), radio = entity_named(mind, world, "radio");
+    CHECK(crate != tifa::kNoEntity && radio != tifa::kNoEntity);
+    if (crate == tifa::kNoEntity || radio == tifa::kNoEntity) return;
+    auto& mem = mind.memory();
+    // The merge: a copy never seen, at 0, 0, its last sighting "later" than the kept record's (below 0).
+    tifa::EntityRecord copy = mem.tag(radio);
+    copy.id = static_cast<tifa::EntityId>(mem.entities.size());
+    copy.seen = 0;
+    copy.lx = copy.ly = 0.f;
+    copy.last_seen = 0;
+    mem.entities.push_back(copy);
+    const float x = mem.tag(radio).lx;
+    mem.tag(radio).last_seen = -100;
+    CHECK(mem.merge_into(copy.id, radio));
+    if (on) CHECK_MSG(mem.tag(radio).lx == x && mem.tag(radio).last_seen == -100, "the place came from the copy");
+    else CHECK(mem.tag(radio).lx == 0.f && mem.tag(radio).ly == 0.f);  // q45g's way
+    // A thing she calls a stool, its place 0, 0 (a record of its own, out of her sight), and nothing else for it.
+    tifa::EntityRecord r = mem.tag(crate);
+    r.id = static_cast<tifa::EntityId>(mem.entities.size());
+    r.lx = r.ly = 0.f;
+    mem.entities.push_back(r);
+    name_it(mind, r.id, "stool", true);
+    read_use(mind, "stool", "sitting on");
+    world.say("jo", "I need a seat");
+    run(world, mind, 6);
+    if (on) CHECK_MSG(mind.leading_to() != r.id && mind.picks_without_place() >= 1, mind.journal().tail(6));
+    else CHECK_MSG(mind.leading_to() == r.id, mind.journal().tail(6));
+  }
 }
 #endif
 

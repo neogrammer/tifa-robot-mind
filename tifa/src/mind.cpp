@@ -16181,10 +16181,11 @@ bool Mind::two_agree(const EntityRecord& e) const {
 // it, but doubtful"): she keeps the name, says no more that she understands
 // it, and waits for the next source. A study, another night, is one: her
 // picture is sent again if it has not been twice.
-void Mind::doubt_name(EntityId id, const std::string& rival, const std::string& why) {
+void Mind::doubt_name(EntityId id, const std::string& rival, const std::string& why, EntityId by) {
   auto& e = mem_.tag(id);
   if (e.called.empty()) return;
   if (!e.doubted) names_doubted_++;
+  if (!e.doubted || by != kNoEntity) e.doubted_by = person_nos_hold_ ? by : kNoEntity;  // q45h
   e.doubted = true;
   if (!rival.empty()) e.doubt_rival = rival;
   const bool again = !e.picture.empty() && e.studied < kStudyTries;
@@ -16194,10 +16195,17 @@ void Mind::doubt_name(EntityId id, const std::string& rival, const std::string& 
 }
 
 // The next source gave the same name: the doubt is over and the name stands again.
-void Mind::hold_doubted(EntityId id, const std::string& by) {
+void Mind::hold_doubted(EntityId id, const std::string& by, bool person) {
   auto& e = mem_.tag(id);
   if (!e.doubted) return;
+  if (person_nos_hold_ && !person && e.doubted_by != kNoEntity) {  // q45h: a person's no is for a person to settle
+    doubts_kept_for_person_++;
+    journal_.log(now_, by + ", but " + (e.doubted_by == kSomeoneSaid ? std::string("someone") : mem_.name_of(e.doubted_by)) + " said no to " + mem_.name_of(id) +
+                           ": only a person can settle that, so I am still not sure it is " + a_kind(e.called));
+    return;
+  }
   e.doubted = false;
+  e.doubted_by = kNoEntity;
   e.doubt_rival.clear();
   doubts_held_++;
   journal_.log(now_, by + ": " + mem_.name_of(id) + " is " + a_kind(e.called) + " after all, and the name stands again");
@@ -17861,6 +17869,10 @@ int Mind::pick_for_need(const Observation& obs, std::string& line, bool again) {
     int psure = -2, osure = -2;
     for (const auto& e : mem_.entities) {
       if (e.person || e.seen == 0 || e.same_as != kNoEntity || e.id == mem_.dock || l.tried.count(e.id)) continue;
+      if (no_places_from_nowhere_ && e.lx == 0.f && e.ly == 0.f) {  // q45h: no place she knows: no answer
+        picks_without_place_++;
+        continue;
+      }
       if (light_need && (switch_state(e.state_seen) || set_kinds.count(e.called))) continue;
       const auto f = fit.find(e.called);
       if (f == fit.end() || f->second <= 0.f || (hurts.count(e.called) > 0) != (pass == 1) || known_missing(e.id)) continue;
@@ -17979,6 +17991,7 @@ void Mind::settle_use(EntityId thing, bool right) {
   if (right) {
     e.called_tried = true;  // what she knew of the kind came true on the thing: its name with it
     if (nos_name_first_) e.thanked_as = kind;  // q45f: a person's word on its name
+    if (e.doubted) hold_doubted(thing, who + " was glad of " + tn, true);  // q45h: a person's word settles a doubt
     for (size_t i : went) {
       KindNote& n = mem_.kind_notes[i];
       n.tried_on.insert(thing);
@@ -18002,7 +18015,7 @@ void Mind::settle_use(EntityId thing, bool right) {
                            plural_of(kind) + " are for");
     if (read_names_doubted_ && !e.doubted) {
       read_names_doubted_count_++;
-      doubt_name(thing, "", who + " did not want " + tn + " for what they needed");
+      doubt_name(thing, "", who + " did not want " + tn + " for what they needed", lead_.who);
     } else {
       let_name_go(thing, who + " did not want " + tn + " for what they needed");
     }

@@ -182,6 +182,7 @@ json::Value Memory::to_json() const {
     if (e.doubted) {                                     // a name that stood, and a source against it
       je.set("doubted", true);
       if (!e.doubt_rival.empty()) je.set("doubt_rival", e.doubt_rival);
+      if (e.doubted_by != kNoEntity) je.set("doubted_by", e.doubted_by);  // q45h
     }
     if (e.same_as != kNoEntity) je.set("same_as", e.same_as);  // Quest 17: a copy, merged into that thing
     if (!e.picture.empty()) {  // Quest 16: the picture her eyes kept of it
@@ -459,6 +460,7 @@ bool Memory::from_json(const json::Value& v, std::string& err) {
     e.advisor_wrong = je["advisor_wrong"].as_bool();
     e.doubted = je["doubted"].as_bool();
     e.doubt_rival = je["doubt_rival"].as_string();
+    e.doubted_by = je.has("doubted_by") ? static_cast<EntityId>(je["doubted_by"].as_number()) : kNoEntity;  // q45h
     e.same_as = je.has("same_as") ? static_cast<EntityId>(je["same_as"].as_number()) : kNoEntity;
     e.stay_put = static_cast<float>(je["stay_put"].as_number());
     e.specific_fear = static_cast<float>(je["fear"].as_number());
@@ -774,6 +776,7 @@ json::Value Mind::to_json() const {
   // those wrong no's made her drop for washing hands, once).
   v.set("uses_judged", true);
   v.set("uses_judged_by_name", true);  // q45f
+  v.set("doubts_by_person", true);  // q45h
   // q45c: how fast she goes and how fast her battery runs down, as she has learned them (the battery budget works
   // from them; a memory without them starts from the text world's, as before).
   v.set("estimates", json::Value::array().push(static_cast<double>(speed_est_)).push(static_cast<double>(drain_est_)).push(static_cast<double>(home_way_scale_)));
@@ -1263,10 +1266,19 @@ bool Mind::restore(const json::Value& v, std::string& err) {
         names_let_go_at_take_up_++;
         const std::string why = "taking up my memory: someone did not want " + mem_.name_of(t) + " for washing their hands, and no person ever told me it is one of the " +
                                 plural_of(e.called);
-        if (read_names_doubted_ && !e.doubted) doubt_name(t, "", why);
+        if (read_names_doubted_ && !e.doubted) doubt_name(t, "", why, kSomeoneSaid);
         else let_name_go(t, why);
       }
   }
+  // q45h: a memory from before q45h kept no word of who put a name in doubt; a name in doubt that someone said no to
+  // (her kept no's, Quest 27) is theirs to settle.
+  if (person_nos_hold_ && !v.has("doubts_by_person"))
+    for (const auto& kv : nos_)
+      for (const EntityId t : kv.second) {
+        if (t < 0 || static_cast<size_t>(t) >= mem_.entities.size()) continue;
+        EntityRecord& e = mem_.tag(t);
+        if (e.doubted && e.doubted_by == kNoEntity) e.doubted_by = kv.first.first;
+      }
   // Quest 17: a memory from before she knew kinds holds one thing many times
   // over (her one dock twelve times on 16 November). Gone over once, here.
   // Quest 28 (the user, 27 November: "Copies of other still things"): a memory from before she counted a thing's

@@ -1586,7 +1586,19 @@ class Mind {
   bool nos_name_first_on() const { return nos_name_first_; }
   int nos_at_names() const { return nos_at_names_; }       // no's that let a thing's name go and spared the kind's word
   int picked_by_name() const { return picked_by_name_; }   // picks for a need that went past a nearer thing for a surer name
-  int names_let_go_at_take_up() const { return names_let_go_at_take_up_; }  // doubted, or let go if in doubt already
+  int names_let_go_at_take_up() const { return names_let_go_at_take_up_; }
+  // q45h (the user, 17 December: "take care of those two fixes"). (1) His q45e run, 19:02: asleep, a study of her
+  // picture made the silver box a sink again, undoing the doubt Pat's no had put on it. On: a name in doubt by a person's
+  // no is settled only by a person (a name told, a thanks), not by a study, her eyes, her advisor or her hand.
+  void set_person_nos_hold(bool on) { person_nos_hold_ = on; }
+  bool person_nos_hold_on() const { return person_nos_hold_; }
+  int doubts_kept_for_a_person() const { return doubts_kept_for_person_; }
+  // (2) A record at (0, 0): six of hers (a "sink" shown to Pat among them) had taken the place of a copy merged away
+  // before (never seen since, its place 0, 0) as "the later sighting", where her clock had been rebased below 0. On: a
+  // merge takes a place only from a copy that was seen, and a thing whose place is 0, 0 is no answer to a need.
+  void set_no_places_from_nowhere(bool on) { no_places_from_nowhere_ = on; mem_.copies_keep_place = on; }
+  bool no_places_from_nowhere_on() const { return no_places_from_nowhere_; }
+  int picks_without_place() const { return picks_without_place_; }  // doubted, or let go if in doubt already
   int uses_taken_up() const { return uses_taken_up_; }  // q45e: words for washing hands taken up again with a memory
   // Quest 29, the progress watcher (`set_progress_watch`, on): every walk she sets out on (to a thing, a person, a
   // spot, to fetch someone; not following or leading, whose own rules watch them, nor the stairs' and the dock's) is
@@ -2775,8 +2787,8 @@ class Mind {
   bool hand_counts(const EntityRecord& e) const { return e.hand_told && !(e.advisor_wrong && e.called_from == kNamedAdvised); }
   bool strict_ = true;
   int names_doubted_ = 0, doubts_held_ = 0, doubts_overruled_ = 0;
-  void doubt_name(EntityId id, const std::string& rival, const std::string& why);  // a standing name with a source against it: kept, doubtful
-  void hold_doubted(EntityId id, const std::string& by);     // the next source gave the same name: it stands again
+  void doubt_name(EntityId id, const std::string& rival, const std::string& why, EntityId by = kNoEntity);  // q45h: `by` a person's no  // a standing name with a source against it: kept, doubtful
+  void hold_doubted(EntityId id, const std::string& by, bool person = false);  // q45h: `person` a person's word     // the next source gave the same name: it stands again
   void overrule_doubted(EntityId id, const std::string& by, int from);  // the next source went against it: the rival takes its place, or the name goes
   // Wikipedia in her sleep (21 November).
   bool wiki_ = true, wiki_here_ = false, wiki_push_ = false;
@@ -3100,6 +3112,8 @@ class Mind {
   int uses_taken_up_ = 0;
   bool nos_name_first_ = true;  // q45f
   int nos_at_names_ = 0, picked_by_name_ = 0, names_let_go_at_take_up_ = 0;
+  bool person_nos_hold_ = true, no_places_from_nowhere_ = true;  // q45h
+  int doubts_kept_for_person_ = 0, picks_without_place_ = 0;
   static constexpr Tick kLateMeaningTicks = 75;  // about 15 s on the headset: the body gives up on a meaning after 10
   static constexpr Tick kExchangeQuiet = 50;   // about 10 s on the headset with no word from them or her
   static constexpr Tick kExchangeUnseen = 15;

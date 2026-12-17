@@ -1374,7 +1374,8 @@ bool Memory::merge_into(EntityId from, EntityId to) {
     n += kv.second;
   }
   a.qualities().clear();
-  if (a.last_seen > b.last_seen) {
+  // q45h: a copy merged away before (never seen since: no sighting, its place 0, 0) is no later sighting.
+  if (a.last_seen > b.last_seen && !(copies_keep_place && a.seen == 0)) {
     b.last_seen = a.last_seen;
     b.lx = a.lx;
     b.ly = a.ly;
@@ -1427,6 +1428,7 @@ bool Memory::merge_into(EntityId from, EntityId to) {
     b.advisor_wrong = a.advisor_wrong;
     b.doubted = a.doubted;
     b.doubt_rival = a.doubt_rival;
+    b.doubted_by = a.doubted_by;  // q45h
   }
   if (b.called_was.empty()) b.called_was = a.called_was;
   // Quest 19: what she asked her advisor of the copy is the thing's.
