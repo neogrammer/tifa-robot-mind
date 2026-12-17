@@ -202,7 +202,7 @@ endif()
 # own it sends what she knows in layers, steadiest first, asks for one
 # suggestion at a time, and queues each as it arrives, for the thinker to
 # take. No dependencies but the sockets.
-add_library(tifa_advisor_lib STATIC advisor/advisor.cpp)
+add_library(tifa_advisor_lib STATIC advisor/advisor.cpp advisor/understand.cpp)
 target_include_directories(tifa_advisor_lib PUBLIC advisor include)
 target_link_libraries(tifa_advisor_lib PUBLIC tifa_net Threads::Threads)
 # As a library for Unity: libtifa_advisor_native.so (Android, Linux) or

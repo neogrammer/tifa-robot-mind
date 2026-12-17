@@ -516,6 +516,9 @@ public class TifaClient : MonoBehaviour
     TifaAdvisor advisor; // optional (Quest 19): the way to the language model on the Pi, which her mind asks about things
     TifaVoice voice;     // optional (24 November): her voice, asked whether it is busy
     TifaEars ears;       // optional (iteration 12): the microphone through the ears program
+    TifaUnderstand understand;  // optional (Quest 29): what a heard sentence means, from a small model on the Pi
+    [Tooltip("Quest 29: what a heard sentence means, asked of the small model on the Pi (tifa-understand, port 8083), with her advisor beside her: a TifaUnderstand is added when none is there. Untick: her phrase table only.")]
+    public bool understandSentences = true;
     bool eyesSaidGone;
     bool tifaSaidLoud;
     float accumulator;
@@ -531,6 +534,14 @@ public class TifaClient : MonoBehaviour
     readonly List<string> pendingWords = new List<string>();
     readonly List<Vector2> pendingWordPositions = new List<Vector2>();
     readonly List<float> pendingWordConfs = new List<float>();
+    // Quest 29: what a small model made of the sentence each word came in (null: nothing asked or nothing came).
+    class WordMeaning { public string said = "", need = "", thing = ""; public bool negated; }
+    readonly List<WordMeaning> pendingWordMeanings = new List<WordMeaning>();
+    WordMeaning nextMeaning;  // the meaning of the next word AddWord takes
+    // Quest 29: heard words waiting a short while for their sentence's meaning (TifaUnderstand.holdSeconds).
+    class HeldWord { public string word, sentence; public float conf, bearing, since; public bool relative, yours; public ulong id; }
+    readonly List<HeldWord> heldWords = new List<HeldWord>();
+    public int wordsUnderstood, wordsNotWaitedFor;  // read-only (Quest 29): words that went on with a meaning; held words that went on without one
     // Noises since the last tick (iteration 13): where from (or nowhere she
     // can tell), how loud, what kind. TifaNoise adds placed ones; the ears
     // add unplaced ones.
@@ -549,6 +560,8 @@ public class TifaClient : MonoBehaviour
         eyes = GetComponent<TifaEyes>();
         advisor = GetComponent<TifaAdvisor>();
         ears = GetComponent<TifaEars>();
+        understand = GetComponent<TifaUnderstand>();  // Quest 29
+        if (understand == null && understandSentences && advisor != null) understand = gameObject.AddComponent<TifaUnderstand>();
         voice = GetComponent<TifaVoice>();  // 24 November: to say when her voice is busy
         if (agent != null)
         {
@@ -1040,9 +1053,23 @@ public class TifaClient : MonoBehaviour
             bool yours = ears.FromVisitor;
             foreach (var w in ears.Poll())
             {
+                // Quest 29: the whole sentence (the ears' second recognizer) to the small model. While it answers,
+                // the word waits a moment for its meaning; otherwise it goes on at once with the sentence alone.
+                string sentence = (w.check ?? "").Trim();
+                ulong asked = understand != null && sentence.Length > 0 && !IsSpokenStop(w.word) ? understand.Ask(sentence) : 0;
+                if (asked != 0 && understand.Holds)
+                {
+                    heldWords.Add(new HeldWord { word = w.word, sentence = sentence, conf = w.conf, bearing = w.bearing, relative = w.relative, yours = yours,
+                                                 id = asked, since = Time.realtimeSinceStartup });
+                    continue;
+                }
+                if (asked != 0) understand.Forget(asked);
+                if (sentence.Length > 0) nextMeaning = new WordMeaning { said = sentence };
                 if (yours) SpeakAsVisitor(w.word, w.conf, true);
                 else Speak(w.word, w.conf, true, w.relative, w.bearing);
+                nextMeaning = null;
             }
+            ReleaseHeldWords();
             foreach (var n in ears.noises)
             {
                 var sound = new PendingSound { placed = false, x = Pos.x, y = Pos.y, level = n.level, kind = string.IsNullOrEmpty(n.kind) ? "noise" : n.kind,
@@ -1067,11 +1094,21 @@ public class TifaClient : MonoBehaviour
                 sb.Append("{\"x\":").Append(pendingWordPositions[i].x.ToString("F3", ci)).Append(",\"y\":").Append(pendingWordPositions[i].y.ToString("F3", ci));
                 sb.Append(",\"word\":\"").Append(Escape(pendingWords[i])).Append("\"");
                 if (pendingWordConfs[i] < 1f) sb.Append(",\"conf\":").Append(pendingWordConfs[i].ToString("F2", ci));
+                // Quest 29: the sentence and what the small model made of it (absent, as before, when nothing).
+                var wm = i < pendingWordMeanings.Count ? pendingWordMeanings[i] : null;
+                if (wm != null)
+                {
+                    if (!string.IsNullOrEmpty(wm.said)) sb.Append(",\"said\":\"").Append(Escape(wm.said)).Append("\"");
+                    if (!string.IsNullOrEmpty(wm.need)) sb.Append(",\"need\":\"").Append(Escape(wm.need)).Append("\"");
+                    if (!string.IsNullOrEmpty(wm.thing)) sb.Append(",\"thing\":\"").Append(Escape(wm.thing)).Append("\"");
+                    if (wm.negated) sb.Append(",\"negated\":true");
+                }
                 sb.Append("}");
             }
             pendingWords.Clear();
             pendingWordPositions.Clear();
             pendingWordConfs.Clear();
+            pendingWordMeanings.Clear();
         }
         sb.Append("]");
         // Noises (iteration 13): a sound with a place, or one from nowhere she can tell.
@@ -1491,10 +1528,44 @@ public class TifaClient : MonoBehaviour
         pendingWords.Add(word);
         pendingWordPositions.Add(at);
         pendingWordConfs.Add(Mathf.Clamp01(conf));
+        pendingWordMeanings.Add(nextMeaning);  // Quest 29 (null: no sentence, as before)
         if (heard) wordsHeard++; else wordsSaid++;
         if (IsSpokenStop(word)) spokenStops++;
         lastSaid = whoName + " said \"" + word + "\"" + (conf < 1f ? " (" + Mathf.RoundToInt(conf * 100f) + "% sure)" : "");
         Debug.Log($"{whoName} says to Tifa: \"{word}\"" + (conf < 1f ? $" ({Mathf.RoundToInt(conf * 100f)}% sure)" : ""));
+    }
+
+    // Quest 29: held words whose meaning has come, or whose wait is over, go on to her (in the order heard), each
+    // from whoever says it now, as any heard word does.
+    void ReleaseHeldWords()
+    {
+        if (heldWords.Count == 0) return;
+        float now = Time.realtimeSinceStartup;
+        float wait = understand != null ? understand.HoldFor : 0f;
+        while (heldWords.Count > 0)
+        {
+            var h = heldWords[0];
+            var m = understand != null ? understand.Take(h.id) : null;
+            bool over = understand == null || now - h.since >= wait;
+            if (m == null && !over) break;  // the first still waits: the later ones wait behind it
+            heldWords.RemoveAt(0);
+            nextMeaning = new WordMeaning { said = h.sentence };
+            if (m != null)
+            {
+                nextMeaning.need = m.need ?? "";
+                nextMeaning.thing = m.thing ?? "";
+                nextMeaning.negated = m.negated;
+                wordsUnderstood++;
+            }
+            else
+            {
+                understand?.Forget(h.id);
+                wordsNotWaitedFor++;
+            }
+            if (h.yours) SpeakAsVisitor(h.word, h.conf, true);
+            else Speak(h.word, h.conf, true, h.relative, h.bearing);
+            nextMeaning = null;
+        }
     }
 
     /// q41 (25 November): a person of the building says something to her (TifaAskers: a need of theirs, a thank you,
@@ -1930,6 +2001,7 @@ public class TifaClient : MonoBehaviour
                             pendingWords.Add(e.replyToOffers);
                             pendingWordPositions.Add(Pos2(e));
                             pendingWordConfs.Add(1f);
+                            pendingWordMeanings.Add(null);
                         }
                     }
                     break;

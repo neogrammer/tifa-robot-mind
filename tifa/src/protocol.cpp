@@ -131,6 +131,11 @@ json::Value observation_to_json(const Observation& obs) {
     jh.set("y", h.y);
     jh.set("word", h.word);
     if (h.conf < 1.f) jh.set("conf", h.conf);  // how sure the ears are (iteration 12); absent: sure
+    // Quest 29: what a small language model made of the sentence (each only when there is one).
+    if (!h.said.empty()) jh.set("said", h.said);
+    if (!h.need.empty()) jh.set("need", h.need);
+    if (!h.thing.empty()) jh.set("thing", h.thing);
+    if (h.negated) jh.set("negated", true);
     heard.push(jh);
   }
   v.set("heard", heard);
@@ -365,6 +370,10 @@ bool observation_from_json(const json::Value& v, Observation& out, std::string& 
       }
       h.conf = clamp01(static_cast<float>(jh["conf"].as_number()));
     }
+    h.said = jh["said"].as_string();  // Quest 29 (absent: empty, as before)
+    h.need = jh["need"].as_string();
+    h.thing = jh["thing"].as_string();
+    h.negated = jh["negated"].as_bool();
     out.heard.push_back(h);
   }
   const auto& body = v["body"];

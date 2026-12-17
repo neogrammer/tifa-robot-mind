@@ -14,6 +14,7 @@
 
 #include "tifa/c_api.h"
 #include "tifa/json_min.h"
+#include "tifa/words.h"
 
 #ifndef TIFA_SOURCE_DIR
 #define TIFA_SOURCE_DIR "."
@@ -424,7 +425,7 @@ TEST(someones_need_reaches_her_through_the_wire_and_no_needs_answered_is_the_q35
   // Quest 21 (23 November): what the headset's app sends, a need in Jo's
   // words; with no_needs_answered (Unity's Answer Needs off), words she does
   // not know, as on q35b.
-  CHECK(std::string(tifa_bridge_version()).find("tifa 28 (T.I.F.A. q44") == 0);
+  CHECK(std::string(tifa_bridge_version()).find("tifa 29 (T.I.F.A. q45") == 0);
   for (int off = 0; off < 2; ++off) {
     tifa_bridge* h = tifa_bridge_create(off ? "{\"seed\":7,\"no_needs_answered\":true}" : "{\"seed\":7}");
     CHECK_MSG(h != nullptr, tifa_bridge_last_error());
@@ -477,7 +478,7 @@ TEST(her_weighted_choice_is_switched_on_through_the_wire_with_her_warmth_and_is_
   }
   CHECK(tifa_bridge_create("{\"seed\":7,\"soft_choice\":true,\"soft_warmth\":\"warm\"}") == nullptr);
   CHECK(std::string(tifa_bridge_version()).find("her weighted choice") != std::string::npos);
-  CHECK(std::string(tifa_bridge_version()).find("q44") != std::string::npos);
+  CHECK(std::string(tifa_bridge_version()).find("q45") != std::string::npos);
 }
 
 TEST(what_she_writes_as_she_takes_her_memory_up_reaches_the_log) {
@@ -530,7 +531,18 @@ TEST(what_she_writes_as_she_takes_her_memory_up_reaches_the_log) {
   CHECK_MSG(log.find("new: #") == std::string::npos, log);
   tifa_bridge_destroy(h);
   std::remove(mem.c_str());
-  CHECK(std::string(tifa_bridge_version()).find("q44") != std::string::npos);
+  CHECK(std::string(tifa_bridge_version()).find("q45") != std::string::npos);
+}
+
+TEST(the_phrases_and_needs_she_knows_reach_the_headset_as_lists) {
+  // Quest 29: the understanding server's two lists, as the headset's app gets them through the bridge.
+  tifa::json::Value ph, nd;
+  std::string err;
+  CHECK(tifa::json::Value::parse(tifa_phrases_json(), ph, err) && ph.is_array() && ph.size() == tifa::all_phrases().size() && ph.size() > 20);
+  CHECK(tifa::json::Value::parse(tifa_need_words_json(), nd, err) && nd.is_array() && nd.size() == tifa::need_words_all().size() && nd.size() > 5);
+  bool come = false;
+  for (const auto& x : ph.items()) come = come || x.as_string() == "come here";
+  CHECK(come);
 }
 
 int main() {

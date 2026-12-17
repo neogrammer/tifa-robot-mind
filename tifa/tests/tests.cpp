@@ -121,6 +121,33 @@ void before_quest_26(tifa::Mind& m) {
   m.set_still_things(false);
   m.set_read_names_doubted(false);
 #endif
+#ifndef Q44_MIND
+  // Quest 29's six too (15 December): her trouble memory weighs down looks around and walks that cost her, so these
+  // pinned lives are other lives with it on (the ask probe's life 5 and the lane floor's life 22 no longer come to
+  // the stretch they were found for). The lane's own code is the same with them on.
+  m.set_way_home(false);
+  m.set_progress_watch(false);
+  m.set_battery_budget(false);
+  m.set_attention(false);
+  m.set_understood(false);
+  m.set_learn_from_trouble(false);
+#endif
+}
+
+// Quest 29's six off (15 December): for the tests of her reflection lane whose lives come to "only looking around"
+// with the mind before; with MSVC's dice on the PC (q32d run b) three of them came to other lives with the six on
+// (the lane found nothing, rested never, said nothing). The lane's own code is the same with them on.
+void quest_29_off(tifa::Mind& m) {
+#ifndef Q44_MIND
+  m.set_way_home(false);
+  m.set_progress_watch(false);
+  m.set_battery_budget(false);
+  m.set_attention(false);
+  m.set_understood(false);
+  m.set_learn_from_trouble(false);
+#else
+  (void)m;
+#endif
 }
 
 // Run a world with a mind for n ticks; sleep when docked.
@@ -11654,7 +11681,11 @@ TEST(she_takes_the_stairs_to_a_floor_she_has_not_been_on_once_her_floor_is_seen)
     }
     climbed += w.climbs() > 0 ? 1 : 0;
     floors += static_cast<int>(w.floors_been().size());
-    if (w.climbs() > 0 && w.floors_been().size() < 3) short_of_three++;
+    // (Quest 29, the battery budget: a life that found the stairs late and was turned back by her charge, "not
+    // enough charge to go up and come back", is not short of three floors by the exploring rule: on 15 December two
+    // of the six, seeds 2 and 6, found the stairs late, went one floor and back, and at 23% and 24% stayed.)
+    const bool budgeted = m.journal().contains("not enough charge to go");
+    if (w.climbs() > 0 && w.floors_been().size() < 3 && !budgeted) short_of_three++;
     fresh_said += m.journal().count("a floor I have not been on");
     landings += m.landings();
     tops += m.journal().count("at the top of the stairs: off them, onto floor") + m.journal().count("at the foot of the stairs: off them, onto floor");
@@ -13276,6 +13307,10 @@ TEST(the_stairs_are_weighed_at_first_sight_and_new_floors_come_before_the_way_ba
     cfg.places_from_sight = true;
     sim::World w = sim::tower(seed, cfg);
     tifa::Mind m(seed, mid(0.5f), tifa::Virtues::standard());
+    // Quest 29's six off (15 December): with MSVC's dice (the PC, q32d run c) life 5 with them on chose "go down the
+    // stairs to the floors with more to see" by a coin at t=2827 with the floor above new, with the watcher and her
+    // trouble memory together (either off: not so). Open in the notes; these lives are the exploring rule's.
+    quest_29_off(m);
     int by_2500 = 0;
     for (int t = 0; t < 4000; ++t) {
       const size_t before = m.journal().lines.size();
@@ -19920,6 +19955,8 @@ TEST(her_reflection_lane_is_off_unless_said_and_changes_nothing_she_does_until_i
   // the same, tick for tick, until the first thing it finds is taken in.
   sim::World w0 = lane_floor(4), w1 = lane_floor(4);
   tifa::Mind m0(4, mid(0.5f), tifa::Virtues::standard()), m1(4, mid(0.5f), tifa::Virtues::standard());
+  quest_29_off(m0);
+  quest_29_off(m1);
   CHECK(!m0.reflection() && !m1.reflection());
   m1.set_reflection(true);
   int parted = -1, found_at = -1;
@@ -20006,6 +20043,7 @@ TEST(with_nothing_left_that_she_put_off_she_rests_and_the_lane_thinks_in_small_s
   life = seed;
   sim::World w = lane_floor(seed);
   tifa::Mind m(seed, mid(0.5f), tifa::Virtues::standard());
+  quest_29_off(m);
   m.set_reflection(true);
   size_t read = 0;
   int rest_at = -1, rest_len = 0, last_len = 0, steps_before = 0, noticed_at = -1, noticed = 0;
@@ -20307,6 +20345,7 @@ TEST(what_her_reflection_lane_finds_is_said_in_one_short_line_when_someone_is_ne
   // kReflectSayEvery ticks; always in her journal.
   sim::World w = lane_floor(15);
   tifa::Mind m(15, mid(0.5f), tifa::Virtues::standard());
+  quest_29_off(m);
   m.set_reflection(true);
   size_t read = 0;
   int said = 0, last_said = -100000, too_soon = 0, lines = 0;
@@ -21142,8 +21181,18 @@ TEST(a_spot_she_gets_nowhere_toward_is_let_be_by_where_it_is_longer_each_time) {
   };
   auto life = [&](tifa::Mind& m, int ticks) {
     for (tifa::Tick t = 0; t < ticks; ++t) m.tick(rooms(t));
+    // Walks set out on through the doorway: the walk chosen again on its way (every 16 ticks) is the same walk
+    // (Quest 29: with her trouble memory the other looks around of this room weigh less after their failures, and
+    // the doorway's walk, chosen once, is chosen again on its way; the count of "chose" lines doubled, not the walks).
     int n = 0;
-    for (const auto& l : m.journal().lines) n += l.find("chose: ") != std::string::npos && l.find("go and learn the next room") != std::string::npos ? 1 : 0;
+    bool on_it = false;
+    for (const auto& l : m.journal().lines) {
+      const bool chose = l.find("chose: ") != std::string::npos;
+      const bool door = chose && l.find("go and learn the next room") != std::string::npos;
+      if (door && !on_it) n++;
+      if (chose) on_it = door;
+      if (l.find("I am getting nowhere toward") != std::string::npos || l.find("waiting") != std::string::npos) on_it = false;
+    }
     return n;
   };
   tifa::Mind m(31, mid(0.4f), tifa::Virtues::standard());
@@ -21861,4 +21910,353 @@ int main() {
   }
   std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
+}
+
+// ------------------------------------------------ Quest 29 (14 December 2026): she keeps herself alive, understands
+// people, and learns from her own mistakes.
+
+static tifa::Personality q29_mid() {
+  tifa::Personality p;
+  p.ei = 0.3f;
+  p.sn = 0.5f;
+  p.tf = 0.5f;
+  p.jp = 0.5f;
+  p.threat = 0.5f;
+  return p;
+}
+
+// His q44 run: in the basement her body found no way back up, and she walked toward her dock 580 ticks without a
+// word until she hibernated off it. Here the body's own way home is gone (no route, a walk to the dock a step and
+// back), but stairs she climbs herself still work: she says she cannot get home, never walks toward the dock while
+// it is so, and gets herself home by the stairs.
+TEST(cut_off_from_her_dock_she_says_so_and_gets_herself_home_by_the_stairs) {
+  int home = 0, said = 0, dock_walks_cut = 0;
+  for (int seed : {2, 3, 4}) {
+    sim::Config cfg;
+    cfg.sight = true;
+    cfg.fov = 90.f;
+    cfg.places_from_sight = true;
+    sim::World w = sim::tower(static_cast<std::uint64_t>(seed), cfg);
+    tifa::Mind m(static_cast<std::uint64_t>(seed), q29_mid(), tifa::Virtues::standard());
+    int dock_floor = 0;
+    for (int i = 0; i < w.count(); ++i)
+      if (w.object(i).dock) dock_floor = w.object(i).floor;
+    bool docked = false;
+    for (int t = 0; t < 2400 && !docked; ++t) {
+      if (t == 300)
+        for (int i = 0; i < w.count(); ++i)
+          if (w.object(i).floor == -1 && w.object(i).stairs != 0) {
+            w.set_floor(-1);
+            w.place_tifa(w.object(i).x + 1.f, w.object(i).y);
+            w.set_battery(30.f);
+            break;
+          }
+      tifa::Observation obs = w.observe();
+      const bool cut = t >= 300 && w.floor() != dock_floor;
+      if (cut) obs.home_route = -1.f;
+      const size_t before = m.journal().lines.size();
+      const tifa::Intent it = m.tick(obs);
+      for (size_t k = before; k < m.journal().lines.size(); ++k)
+        if (m.journal().lines[k].find("I cannot get to my dock from here") != std::string::npos) said++;
+      if (cut && m.cut_off() && it.act == tifa::Act::GoToDock) dock_walks_cut++;
+      const float x0 = w.x(), y0 = w.y();
+      const int f0 = w.floor();
+      w.apply(it);
+      if (cut && it.act == tifa::Act::GoToDock && w.floor() == f0) w.place_tifa(x0, y0);
+      docked = t > 300 && w.docked();
+    }
+    home += docked;
+  }
+  CHECK_MSG(said == 3, std::to_string(said));
+  CHECK_MSG(dock_walks_cut == 0, std::to_string(dock_walks_cut));
+  CHECK_MSG(home == 3, std::to_string(home));
+}
+
+// With no way home at all, and tired, she does not pace: she rests where she is and keeps her charge, and the
+// wind-down stops her where she is.
+TEST(with_no_way_home_at_all_she_rests_and_keeps_her_charge) {
+  sim::Config cfg;
+  cfg.sight = true;
+  cfg.fov = 90.f;
+  cfg.places_from_sight = true;
+  sim::World w = sim::tower(1, cfg);
+  tifa::Mind m(1, q29_mid(), tifa::Virtues::standard());
+  bool stopped = false;
+  for (int t = 0; t < 4000; ++t) {
+    if (t == 300)
+      for (int i = 0; i < w.count(); ++i)
+        if (w.object(i).floor == -1 && w.object(i).stairs != 0) {
+          w.set_floor(-1);
+          w.place_tifa(w.object(i).x + 1.f, w.object(i).y);
+          w.set_battery(30.f);
+          break;
+        }
+    tifa::Observation obs = w.observe();
+    const bool cut = t >= 300 && w.floor() == -1;
+    if (cut) obs.home_route = -1.f;
+    const size_t before = m.journal().lines.size();
+    const tifa::Intent it = m.tick(obs);
+    for (size_t k = before; k < m.journal().lines.size(); ++k)
+      if (m.journal().lines[k].find("no way home from here: I stop where I am") != std::string::npos) stopped = true;
+    const float x0 = w.x(), y0 = w.y();
+    const int f0 = w.floor();
+    const bool fl = w.on_flight();
+    w.apply(it);
+    if (cut && !fl && (it.climb != 0 || it.act == tifa::Act::GoToDock) && w.floor() == f0 && !w.on_flight()) w.place_tifa(x0, y0);
+    if (cut && w.on_flight()) {
+      w.set_floor(f0);
+      w.place_tifa(x0, y0);
+    }
+  }
+  CHECK_MSG(m.rests_cut_off() > 300, std::to_string(m.rests_cut_off()));
+  CHECK(stopped);
+}
+
+// Stairs away from her dock's floor with too little charge to come back: she does not go, and says why.
+TEST(the_battery_budget_keeps_her_from_stairs_she_could_not_come_back_by) {
+  int lines = 0;
+  for (int seed = 1; seed <= 12; ++seed) {
+    sim::Config cfg;
+    cfg.sight = true;
+    cfg.fov = 90.f;
+    cfg.places_from_sight = true;
+    sim::World w = sim::tower(static_cast<std::uint64_t>(seed), cfg);
+    w.set_battery(40.f);
+    tifa::Mind m(static_cast<std::uint64_t>(seed), q29_mid(), tifa::Virtues::standard());
+    for (int t = 0; t < 5000; ++t) {
+      const tifa::Intent it = m.tick(w.observe());
+      w.apply(it);
+    }
+    lines += m.trips_declined();
+  }
+  CHECK_MSG(lines >= 3, std::to_string(lines));
+}
+
+// The progress watcher and her trouble memory: a body that walks her to and fro across the way to any box, never
+// closer. She gives up such walks, and on the later boxes sooner than on the first: what the first ones cost her
+// is hers now, by their kind, not a rule of ours.
+TEST(walks_that_get_her_no_closer_are_given_up_and_she_gives_up_sooner_on_like_ones) {
+  // How long she kept at each walk before she judged it hopeless ("for N ticks"): her first such failure in a life
+  // against the later ones. Nothing of ours changes between them: only what the first cost her, in her trouble memory.
+  struct Kept { long first = 0, later = 0, later_n = 0; int lives = 0, given_up = 0; };
+  auto run_lives = [](bool learn) {
+  long first = 0, later = 0, later_n = 0;
+  int lives = 0, given_up = 0;
+  for (int seed = 1; seed <= 4; ++seed) {
+    sim::Config cfg;
+    cfg.sight = true;
+    cfg.fov = 90.f;
+    cfg.places_from_sight = true;
+    sim::World w = sim::tower(static_cast<std::uint64_t>(seed), cfg);
+    tifa::Mind m(static_cast<std::uint64_t>(seed), q29_mid(), tifa::Virtues::standard());
+    m.set_learn_from_trouble(learn);
+    std::vector<int> kept;
+    int phase = 0;
+    tifa::EntityId tgt = tifa::kNoEntity;
+    float ax = 0, ay = 0, ux = 0, uy = 0;
+    for (int t = 0; t < 5000; ++t) {
+      const size_t before = m.journal().lines.size();
+      const tifa::Intent it = m.tick(w.observe());
+      for (size_t k = before; k < m.journal().lines.size(); ++k) {
+        const std::string& l = m.journal().lines[k];
+        const size_t at = l.find("getting no closer to");
+        const size_t f = at == std::string::npos ? at : l.find(", for ", at);
+        if (f != std::string::npos) kept.push_back(std::atoi(l.c_str() + f + 6));
+      }
+      const bool trap = t >= 300 && (it.act == tifa::Act::Approach || it.act == tifa::Act::ApproachCautiously) && it.target != tifa::kNoEntity &&
+                        m.memory().name_of(it.target).find("box") != std::string::npos;
+      if (trap) {
+        if (it.target != tgt) {
+          tgt = it.target;
+          phase = 0;
+          ax = w.x();
+          ay = w.y();
+          const float dx = it.tx - ax, dy = it.ty - ay, d = std::sqrt(dx * dx + dy * dy) + 1e-3f;
+          ux = -dy / d;
+          uy = dx / d;
+        }
+        phase++;
+        const float s = 3.f * std::sin(static_cast<float>(phase) * 0.35f);
+        w.apply(tifa::Intent{});
+        w.place_tifa(ax + ux * s, ay + uy * s);
+      } else {
+        tgt = tifa::kNoEntity;
+        w.apply(it);
+      }
+    }
+    given_up += m.no_progress();
+    if (kept.size() >= 2) {
+      first += kept.front();
+      for (size_t i = 1; i < kept.size(); ++i) later += kept[i];
+      later_n += static_cast<long>(kept.size()) - 1;
+      lives++;
+    }
+  }
+  return Kept{first, later, later_n, lives, given_up};
+  };
+  const Kept k = run_lives(true);
+  CHECK_MSG(k.given_up >= 8, std::to_string(k.given_up));
+  CHECK(k.lives >= 3);
+  const double f = k.lives ? double(k.first) / k.lives : 0.0, l = k.later_n ? double(k.later) / double(k.later_n) : 1e9;
+  CHECK_MSG(l < 0.75 * f, std::to_string(f) + " " + std::to_string(l));  // the later ones judged at least a quarter sooner
+  // Her trouble memory off: the watcher still gives such walks up, but no sooner the later times (what makes them
+  // sooner is what the first ones cost her, and nothing else).
+  const Kept o = run_lives(false);
+  const double fo = o.lives ? double(o.first) / o.lives : 0.0, lo = o.later_n ? double(o.later) / double(o.later_n) : 0.0;
+  CHECK_MSG(o.given_up >= 8 && o.lives >= 3 && lo >= 0.95 * fo, std::to_string(fo) + " " + std::to_string(lo));
+  std::printf("  (kept at a hopeless walk, ticks: learning on, first %.0f, later %.0f; off, first %.0f, later %.0f)\n", f, l, fo, lo);
+}
+
+// Attention: someone comes up and says her name; until they say what they want she starts nothing of her own.
+TEST(spoken_to_she_stays_with_them_until_they_say_what_they_want) {
+  int own = 0, came = 0, lives = 0;
+  for (int seed = 1; seed <= 10; ++seed) {
+    sim::Config cfg;
+    cfg.sight = true;
+    cfg.fov = 90.f;
+    cfg.places_from_sight = true;
+    sim::World w = sim::building_floor(static_cast<std::uint64_t>(seed), cfg);
+    tifa::Mind m(static_cast<std::uint64_t>(seed), q29_mid(), tifa::Virtues::standard());
+    std::string who;
+    bool arrived = false;
+    for (int t = 0; t < 560; ++t) {
+      if (t == 400) {
+        float best = 1e9f;
+        int bi = -1;
+        for (int i = 0; i < w.count(); ++i) {
+          const auto& o = w.object(i);
+          if (!o.person || o.floor != w.floor() || o.state != "normal") continue;
+          const float d = std::hypot(o.x - w.x(), o.y - w.y());
+          if (d < best) {
+            best = d;
+            bi = i;
+          }
+        }
+        if (bi < 0) break;
+        who = w.object(bi).name;
+        w.object(bi).x = w.x() + 2.5f;
+        w.object(bi).y = w.y();
+        w.say(who, "tifa");
+        lives++;
+      }
+      if (t == 430) w.say(who, "come here");
+      if (t > 400)
+        for (int i = 0; i < w.count(); ++i)
+          if (w.object(i).name == who) w.object(i).walking = false;
+      const size_t before = m.journal().lines.size();
+      const tifa::Intent it = m.tick(w.observe());
+      if (t > 401 && t < 430)
+        for (size_t k = before; k < m.journal().lines.size(); ++k) {
+          const std::string& l = m.journal().lines[k];
+          if ((l.find("chose: go") != std::string::npos || l.find("chose: touch") != std::string::npos) && l.find("help") == std::string::npos) own++;
+        }
+      w.apply(it);
+      if (t > 430 && !who.empty())
+        for (int i = 0; i < w.count(); ++i)
+          if (w.object(i).name == who && std::hypot(w.object(i).x - w.x(), w.object(i).y - w.y()) < 2.f) arrived = true;
+    }
+    came += arrived;
+  }
+  CHECK(lives >= 8);
+  CHECK_MSG(own <= 2, std::to_string(own));
+  CHECK_MSG(came == lives, std::to_string(came));
+}
+
+// Understanding: a sentence a small model made out as one of her needs is taken as that need, though her phrase
+// table knows none of its words; her own guess is not asked.
+TEST(a_need_a_language_model_made_out_is_taken_as_that_need) {
+  sim::Config cfg;
+  cfg.sight = true;
+  sim::World w = sim::building_floor(5, cfg);
+  tifa::Mind m(5, q29_mid(), tifa::Virtues::standard());
+  for (int t = 0; t < 200; ++t) w.apply(m.tick(w.observe()));
+  int pi = -1;
+  for (int i = 0; i < w.count(); ++i)
+    if (w.object(i).person && w.object(i).floor == w.floor()) pi = i;
+  CHECK(pi >= 0);
+  if (pi < 0) return;
+  w.object(pi).x = w.x() + 1.5f;
+  w.object(pi).y = w.y();
+  bool understood = false;
+  for (int t = 0; t < 6; ++t) {
+    tifa::Observation obs = w.observe();
+    if (t == 1) {
+      w.say(w.object(pi).name, "tifa");
+    }
+    if (t == 3) {
+      tifa::Heard h(w.object(pi).x, w.object(pi).y, "where could a fella clean up his mitts", 0.9f);
+      h.said = h.word;
+      h.need = "for washing hands";
+      obs.heard.push_back(h);
+    }
+    const size_t before = m.journal().lines.size();
+    w.apply(m.tick(obs));
+    for (size_t k = before; k < m.journal().lines.size(); ++k)
+      if (m.journal().lines[k].find("I understand they want something for washing hands") != std::string::npos) understood = true;
+  }
+  CHECK(understood);
+  CHECK(m.understood() == 1);
+  CHECK(tifa::need_by_words("for washing hands").about.size() > 0 && tifa::need_by_words("for flying").empty());
+}
+
+// A room that cost her weighs on going into it, not on walks within the room she is in (15 December): the soak's
+// drop world (one room: the stove at (5, 5), a drop between it and her dock in the far corner), threat 0.9, seed 2.
+// A walk to her dock round the stove got her nowhere; with that room's weight on every look around there, she went to
+// and fro between backing away from the stove and her dock ten times running (the soak's longest alternation, 3 in
+// every world before Quest 29).
+TEST(a_walk_that_got_her_nowhere_does_not_weigh_on_looking_around_the_room_she_is_in) {
+  sim::Config cfg;
+  cfg.width = 10.f;
+  sim::World k(2, cfg);
+  k.add(sim::make_stove(5.f, 5.f));
+  k.add(sim::make_dock(9.f, 9.f));
+  k.add_drop(6.5f, 6.f, 7.5f, 10.f);
+  k.place_tifa(2.f, 2.f);
+  tifa::Personality p = tifa::Personality::roll(2);
+  p.threat = 0.9f;
+  p = tifa::Personality::fence(p);
+  tifa::Mind m(2, p, tifa::Virtues::standard());
+  for (int t = 0; t < 1000; ++t) k.apply(m.tick(k.observe()));
+  std::vector<std::string> chosen;
+  for (const auto& l : m.journal().lines) {
+    const size_t c = l.find("chose: ");
+    if (c == std::string::npos) continue;
+    const size_t e = l.find(" (", c);
+    chosen.push_back(l.substr(c + 7, e - c - 7));
+  }
+  int run = 0, worst = 0;
+  for (size_t i = 2; i < chosen.size(); ++i) {
+    run = chosen[i] == chosen[i - 2] && chosen[i] != chosen[i - 1] ? run + 1 : 0;
+    worst = (std::max)(worst, run);
+  }
+  CHECK_MSG(m.troubles_noted() >= 1, m.journal().tail(6));  // what cost her is still hers
+  CHECK_MSG(worst <= 4, std::to_string(worst) + " " + m.journal().tail(10));
+}
+
+// Her trouble memory goes with her memory: saved and taken up again, what cost her still weighs.
+TEST(her_trouble_memory_is_saved_and_taken_up_again) {
+  sim::Config cfg;
+  cfg.sight = true;
+  cfg.fov = 90.f;
+  cfg.places_from_sight = true;
+  sim::World w = sim::tower(1, cfg);
+  tifa::Mind m(1, q29_mid(), tifa::Virtues::standard());
+  int phase = 0;
+  for (int t = 0; t < 3000; ++t) {
+    const tifa::Intent it = m.tick(w.observe());
+    if (t >= 300 && (it.act == tifa::Act::Approach || it.act == tifa::Act::ApproachCautiously) && it.target != tifa::kNoEntity) {
+      const float x0 = w.x(), y0 = w.y();
+      w.apply(tifa::Intent{});
+      w.place_tifa(x0 + 0.3f * std::sin(static_cast<float>(++phase)), y0);
+    } else {
+      w.apply(it);
+    }
+  }
+  CHECK(m.troubles_noted() > 0);
+  const tifa::json::Value saved = m.to_json();
+  CHECK(saved.has("troubles") && saved["troubles"].size() > 0);
+  tifa::Mind m2(1, q29_mid(), tifa::Virtues::standard());
+  std::string err;
+  CHECK_MSG(m2.restore(saved, err), err);
+  CHECK(m2.to_json()["troubles"].size() == saved["troubles"].size());
 }

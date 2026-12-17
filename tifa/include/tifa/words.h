@@ -65,6 +65,10 @@ struct NeedSaid {
   bool empty() const { return about.empty() && kind.empty(); }
 };
 NeedSaid need_said(const std::string& heard);
+// Quest 29: the needs she knows, by their words ("for sitting on"), for a language model to choose among; and the
+// need of those words (empty when there is none).
+std::vector<std::string> need_words_all();
+NeedSaid need_by_words(const std::string& words);
 // How well a need's `about` fits what a page says things are for, 0 to 1:
 // the share of its groups with a word of the page that starts with one of
 // the group's ways ("sit|seat" and "sitting on": 1; "wash|clean hand" and

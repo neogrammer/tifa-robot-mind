@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "advisor.h"
+#include "understand.h"
 #include "tifa/json_min.h"
 
 struct tifa_advisor {
@@ -215,6 +216,21 @@ Value status_json(const tifa::advisor::Status& st) {
 
 }  // namespace
 
+// Quest 29, understanding (understand.h): the situation to ask for one sentence (a card: give it to tifa_advisor_ask
+// on an advisor made with the understanding server's options), and the meaning read out of its answer. The lists are
+// JSON arrays of strings: her phrases (the ears' grammar) and the needs she knows by their words (the bridge's
+// tifa_need_words_json).
+// (Outside extern "C": a C++ type returned from a function of C linkage is MSVC's warning C4190.)
+static std::vector<std::string> strings_of(const char* list_json) {
+  std::vector<std::string> out;
+  Value v;
+  std::string err;
+  if (list_json == nullptr || !Value::parse(list_json, v, err)) return out;
+  for (const auto& x : v.items())
+    if (x.is_string()) out.push_back(x.as_string());
+  return out;
+}
+
 extern "C" {
 
 const char* tifa_advisor_version(void) { return kVersion; }
@@ -280,5 +296,38 @@ const char* tifa_advisor_take_log(tifa_advisor* h) {
 }
 
 void tifa_advisor_destroy(tifa_advisor* h) { delete h; }
+
+
+const char* tifa_advisor_understand_context(const char* sentence, const char* phrases_json, const char* needs_json) {
+  static thread_local std::string out;
+  const tifa::advisor::Context c =
+      tifa::advisor::understand_context(sentence ? sentence : "", strings_of(phrases_json), strings_of(needs_json));
+  Value v = Value::object();
+  v.set("schema", c.schema).set("instructions", c.instructions).set("question", c.question);
+  out = v.dump();
+  return out.c_str();
+}
+
+const char* tifa_advisor_parse_meaning(const char* answer, const char* phrases_json, const char* needs_json) {
+  static thread_local std::string out;
+  tifa::advisor::Meaning m;
+  std::string err;
+  Value v = Value::object();
+  const bool ok = tifa::advisor::parse_meaning(answer ? answer : "", strings_of(phrases_json), strings_of(needs_json), m, err);
+  v.set("ok", ok).set("phrase", m.phrase).set("need", m.need).set("thing", m.thing).set("negated", m.negated).set("error", err);
+  out = v.dump();
+  return out.c_str();
+}
+
+const char* tifa_advisor_understand_options(const char* host, int port) {
+  static thread_local std::string out;
+  const tifa::advisor::Options o =
+      tifa::advisor::understand_options(host != nullptr && host[0] != 0 ? std::string(host) : std::string("192.168.0.7"), port > 0 ? port : 8083);
+  Value v = Value::object();
+  v.set("host", o.host).set("port", o.port).set("suggestions", o.suggestions).set("card_tokens", o.card_tokens);
+  v.set("reason_chars", o.reason_chars).set("answer_ms", o.answer_ms).set("retry_ms", o.retry_ms).set("connect_ms", o.connect_ms);
+  out = v.dump();
+  return out.c_str();
+}
 
 }  // extern "C"

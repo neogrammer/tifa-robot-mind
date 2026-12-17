@@ -37,6 +37,10 @@ public static class TifaAdvisorNative
     [DllImport(Lib, EntryPoint = "tifa_advisor_look_match")] static extern IntPtr LookMatch_(UnityEngine.Color32[] pixels, int width, int height, int channels, int bottomUp);
     [DllImport(Lib, EntryPoint = "tifa_advisor_look_status")] static extern IntPtr LookStatus_();
     [DllImport(Lib, EntryPoint = "tifa_advisor_look_close")] static extern void LookClose_();
+    // Quest 29: understanding (include/tifa/advisor_c_api.h): a sentence as a card, its answer read back.
+    [DllImport(Lib, EntryPoint = "tifa_advisor_understand_options")] static extern IntPtr UnderstandOptions_(byte[] host, int port);
+    [DllImport(Lib, EntryPoint = "tifa_advisor_understand_context")] static extern IntPtr UnderstandContext_(byte[] sentence, byte[] phrasesJson, byte[] needsJson);
+    [DllImport(Lib, EntryPoint = "tifa_advisor_parse_meaning")] static extern IntPtr ParseMeaning_(byte[] answer, byte[] phrasesJson, byte[] needsJson);
 
     static byte[] Utf8(string s) => Encoding.UTF8.GetBytes((s ?? "") + "\0");
 
@@ -98,4 +102,15 @@ public static class TifaAdvisorNative
     /// {"ready":true,"names":67,"runtime":"1.27.1","looks":12}
     public static string LookStatus() => FromUtf8(LookStatus_());
     public static void LookClose() => LookClose_();
+
+    /// Quest 29: the options for the understanding server (tifa-understand on the Pi, port 8083), for Create.
+    public static string UnderstandOptions(string host, int port) => FromUtf8(UnderstandOptions_(Utf8(host), port));
+
+    /// Quest 29: the card asking what one sentence means in her words (give it to Ask).
+    public static string UnderstandContext(string sentence, string phrasesJson, string needsJson) =>
+        FromUtf8(UnderstandContext_(Utf8(sentence), Utf8(phrasesJson), Utf8(needsJson)));
+
+    /// Quest 29: a card's answer read into {"ok","phrase","need","thing","negated","error"}.
+    public static string ParseMeaning(string answer, string phrasesJson, string needsJson) =>
+        FromUtf8(ParseMeaning_(Utf8(answer), Utf8(phrasesJson), Utf8(needsJson)));
 }

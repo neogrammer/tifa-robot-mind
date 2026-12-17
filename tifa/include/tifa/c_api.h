@@ -40,6 +40,10 @@ TIFA_API const char* tifa_bridge_version(void);
 // and tifa_bridge_last_error() says what was wrong.
 TIFA_API tifa_bridge* tifa_bridge_create(const char* options_json);
 TIFA_API const char* tifa_bridge_last_error(void);
+// Quest 29: the needs she knows, by their words, as a JSON array of strings (for the understanding server).
+TIFA_API const char* tifa_need_words_json(void);
+// Quest 29: the phrases she knows, as a JSON array of strings (the understanding server's other list).
+TIFA_API const char* tifa_phrases_json(void);
 
 // One line from the world, one line back, exactly the wire's: an observation
 // gets her intent (with feelings, mood, causes, "journal" lines since the

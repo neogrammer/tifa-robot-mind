@@ -765,6 +765,17 @@ json::Value Mind::to_json() const {
     }
     v.set("nos", no);
   }
+  // Quest 29: her trouble memory, what her failures taught her (written only when there is any). Each mark's weight
+  // is saved as it stands now, faded, and starts fading again from her clock when taken up.
+  if (!troubles_.empty()) {
+    json::Value tr = json::Value::array();
+    for (const auto& kv : troubles_) {
+      const float w = trouble_weight(kv.first);
+      if (std::fabs(w) < 0.01f) continue;
+      tr.push(json::Value::array().push(kv.first).push(static_cast<double>(w)).push(kv.second.times).push(kv.second.goods));
+    }
+    v.set("troubles", tr);
+  }
   v.set("unasked", json::Value::array().push(unasked_[0]).push(unasked_[1]).push(unasked_[2]));
   // Hearing (iteration 12): the tally of words asked back, confirmed, let go
   // and doubtful stops obeyed. A doubt still open is a moment's thing: not saved.
@@ -983,6 +994,15 @@ bool Mind::restore(const json::Value& v, std::string& err) {
   for (const auto& id : v["looked_up"].items()) looked_up_.insert(static_cast<EntityId>(id.as_number()));
   words_only_.clear();
   for (const auto& row : v["words_only"].items()) words_only_.insert({static_cast<EntityId>(row[0].as_number()), row[1].as_string()});
+  troubles_.clear();  // Quest 29
+  for (const auto& row : v["troubles"].items()) {
+    TroubleMark m;
+    m.weight = static_cast<float>(row[1].as_number());
+    m.times = static_cast<int>(row[2].as_number());
+    m.goods = static_cast<int>(row[3].as_number());
+    m.last = clock_;
+    troubles_[row[0].as_string()] = m;
+  }
   nos_.clear();  // Quest 27
   for (const auto& row : v["nos"].items()) {
     auto& things = nos_[{static_cast<EntityId>(row[0].as_number()), row[1].as_string()}];

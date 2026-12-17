@@ -776,6 +776,332 @@ int Mind::stairs_go(EntityId id) const {
   return g == "up" ? 1 : (g == "down" ? 2 : (g == "up and down" ? 3 : 0));
 }
 
+// ------------------------------------------------ Quest 29: her trouble memory
+float Mind::trouble_weight(const std::string& key) const {
+  const auto f = troubles_.find(key);
+  if (f == troubles_.end()) return 0.f;
+  const double age = static_cast<double>(clock_ - f->second.last);
+  return f->second.weight * static_cast<float>(std::pow(0.5, std::max(0.0, age) / static_cast<double>(kTroubleHalf)));
+}
+
+void Mind::add_trouble(const std::string& key, float w) {
+  TroubleMark& m = troubles_[key];
+  m.weight = std::clamp(trouble_weight(key) + w, -0.5f, 3.f);
+  m.last = clock_;
+  if (w > 0.f) m.times++;
+  else m.goods++;
+}
+
+std::vector<std::string> Mind::trouble_keys(const Intent& it) const {
+  std::vector<std::string> keys;
+  keys.push_back(progress_key(it));
+  if (it.target != kNoEntity && it.target < static_cast<EntityId>(mem_.entities.size())) {
+    const std::string k = mem_.trait(it.target, "kind");
+    if (!k.empty() && k != "dock") keys.push_back("k" + k);
+    const int r = mem_.entity(it.target).last_place;
+    if (r >= 0) keys.push_back("r" + std::to_string(r));
+  } else if (place_ >= 0 && floor_of_x(it.tx) == floor_) {
+    keys.push_back("r" + std::to_string(place_));
+  }
+  if (it.climb != 0) keys.push_back(fmt("f%.0f", static_cast<double>(floor_ + it.climb)));  // a floor that cut her off
+  return keys;
+}
+
+float Mind::trouble_of(const Intent& it) const {
+  if (!learn_trouble_on_ || troubles_.empty()) return 0.f;
+  static const float level[] = {1.f, 0.6f, 0.4f, 0.6f};
+  const auto keys = trouble_keys(it);
+  // A room that cost her weighs on going into it, not on a walk within the room she is in already (15 December: in
+  // the soak's one-room worlds a walk round the stove that got her nowhere weighed down every look around there, and
+  // she went to and fro between backing away from the stove and her dock, ten times running).
+  const std::string here = place_ >= 0 ? "r" + std::to_string(place_) : std::string();
+  float w = 0.f;
+  for (size_t i = 0; i < keys.size(); ++i)
+    if (keys[i] != here) w += level[std::min<size_t>(i, 3)] * trouble_weight(keys[i]);
+  return std::clamp(w, -0.5f, 1.5f);
+}
+
+void Mind::note_trouble(Trouble kind, EntityId target, const std::string& spot_key, float cost, const Observation& obs) {
+  (void)obs;
+  if (!learn_trouble_on_) return;
+  Intent g = goal_;
+  g.target = target;
+  if (kind == Trouble::CutOff) {  // the floor she is on, and the room she is in
+    g = Intent{};
+    g.act = Act::Explore;
+    g.tx = obs.x;
+    g.ty = obs.y;
+  }
+  TroubleEvent ev;
+  ev.keys = trouble_keys(g);
+  if (!spot_key.empty()) ev.keys[0] = spot_key;
+  if (kind == Trouble::CutOff) ev.keys.push_back(fmt("f%.0f", static_cast<double>(floor_)));
+  static const float level[] = {1.f, 0.5f, 0.3f, 1.f};
+  for (size_t i = 0; i < ev.keys.size(); ++i) add_trouble(ev.keys[i], cost * level[std::min<size_t>(i, 3)]);
+  ev.what = kind == Trouble::CutOff ? fmt("being cut off from my dock on floor %.0f", static_cast<double>(floor_))
+                                    : (target != kNoEntity ? "going to " + mem_.name_of(target) : std::string("a walk over there"));
+  ev.alts = goal_alts_;
+  ev.cost = cost;
+  ev.when = clock_;
+  if (trouble_events_.size() >= 32) trouble_events_.erase(trouble_events_.begin());
+  trouble_events_.push_back(ev);
+  troubles_noted_++;
+}
+
+void Mind::note_mapping_trouble(const std::string& about, const std::string& kind, float cost) {
+  if (!learn_trouble_on_ || about.empty() || kind.empty()) return;
+  add_trouble("m" + about + ">" + kind, cost);
+  TroubleEvent ev;
+  ev.what = "taking " + plural_of(kind) + " for " + about;
+  ev.keys.push_back("m" + about + ">" + kind);
+  ev.cost = cost;
+  ev.when = clock_;
+  if (trouble_events_.size() >= 32) trouble_events_.erase(trouble_events_.begin());
+  trouble_events_.push_back(ev);
+  troubles_noted_++;
+  journal_.log(now_, "I took " + plural_of(kind) + " to be for " + about + ", and it was not so: I will think of them less for it");
+}
+
+void Mind::review_troubles() {
+  // The reflection lane's second job (Quest 29): her worst trouble not yet thought over, and what else she had.
+  TroubleEvent* worst = nullptr;
+  for (auto& ev : trouble_events_)
+    if (!ev.reviewed && (worst == nullptr || ev.cost * (1.f + trouble_weight(ev.keys[0])) > worst->cost * (1.f + trouble_weight(worst->keys[0])))) worst = &ev;
+  if (worst == nullptr) return;
+  worst->reviewed = true;
+  troubles_reviewed_++;
+  std::string line = "thinking back on " + worst->what + ": it cost me";
+  for (const auto& alt : worst->alts) {
+    if (trouble_weight(alt.first) > 0.2f) continue;  // a choice that cost her too is no better
+    add_trouble(alt.first, -0.25f * worst->cost);
+    line += ". I could have tried " + alt.second + " instead: next time I would try that first";
+    break;
+  }
+  journal_.log(now_, line);
+}
+
+// ------------------------------------------------ Quest 29: the progress watcher
+std::string Mind::progress_key(const Intent& g) const {
+  if (g.target != kNoEntity && g.target < static_cast<EntityId>(mem_.entities.size())) return "e" + std::to_string(g.target);
+  return fmt("s%.0f:%.0f:%.0f", static_cast<double>(floor_of_x(g.tx)), std::floor(floor_local_x(g.tx) / 2.f), std::floor(g.ty / 2.f));
+}
+
+bool Mind::progress_let_be(const Intent& it) const {
+  if (progress_be_.empty() || it.act == Act::GoToDock || it.climb != 0) return false;
+  const auto f = progress_be_.find(progress_key(it));
+  return f != progress_be_.end() && clock_ < f->second;
+}
+
+void Mind::watch_progress(const Observation& obs) {
+  if (learn_trouble_on_ && clock_ >= next_review_ && reflex_ == ReflexState::Normal) {  // Quest 29: thinking back, now and then
+    next_review_ = clock_ + kReviewTicks;
+    if (emergencies_.empty()) review_troubles();
+  }
+  if (!progress_watch_on_) return;
+  const bool watched = has_goal_ && is_move(goal_.act) && goal_.act != Act::GoToDock && !goal_.home && goal_.climb == 0 &&
+                       !on_landing_walk() && !call_walk() && follow_.who == kNoEntity && lead_.who == kNoEntity &&
+                       reflex_ == ReflexState::Normal && at_goal_since_ < 0 && !asleep_ && is_move(prev_intent_.act) &&
+                       prev_intent_.act != Act::Retreat;
+  if (!watched) {
+    // A walk she was watching that ended at its goal: a good mark on what it was to (Quest 29: weights fade with success).
+    if (pw_on_ && learn_trouble_on_ && has_goal_ && at_goal_since_ >= 0 && progress_key(goal_) == pw_key_)
+      for (const auto& k : trouble_keys(goal_))
+        if (trouble_weight(k) > 0.f) add_trouble(k, -0.5f * trouble_weight(k));
+    pw_on_ = false;
+    return;
+  }
+  const bool named = goal_.target != kNoEntity && goal_.target < static_cast<EntityId>(mem_.entities.size());
+  float tx = goal_.tx, ty = goal_.ty;
+  if (named) {
+    tx = mem_.entity(goal_.target).lx;
+    ty = mem_.entity(goal_.target).ly;
+  }
+  const float left = way_to(tx, ty, obs);
+  const std::string key = progress_key(goal_);
+  if (!pw_on_ || key != pw_key_) {
+    pw_on_ = true;
+    pw_key_ = key;
+    pw_best_ = left;
+    pw_best_at_ = pw_since_ = clock_;
+    pw_bumps_ = 0;
+    pw_x0_ = tx;
+    pw_y0_ = ty;
+    goal_alts_.clear();
+    for (const auto& al : alts_now_)
+      if (al.first != key) goal_alts_.push_back(al);
+    return;
+  }
+  if (obs.body.collision || obs.body.pushed) pw_bumps_++;
+  if (left < pw_best_ - kProgressGain) {
+    pw_best_ = left;
+    pw_best_at_ = clock_;
+    return;
+  }
+  // A walk like one that cost her before gets less of her patience (Quest 29: her trouble memory), never under half.
+  const Tick patience = learn_trouble_on_ ? static_cast<Tick>(static_cast<float>(kProgressTicks) * (1.f - 0.5f * std::clamp(trouble_of(goal_), 0.f, 1.f)))
+                                          : kProgressTicks;
+  if (clock_ - pw_best_at_ < patience) return;
+  // No closer: why, as best she can tell; then another way (it waits a while, longer each time), and the second
+  // time, words to someone in earshot.
+  const bool moved = dist(tx, ty, pw_x0_, pw_y0_) > 2.f;
+  const std::string why = pw_bumps_ > kProgressTicks / 4 ? "something keeps getting in my way"
+                          : moved                         ? "it keeps moving"
+                                                          : "the way I am going does not take me there";
+  const std::string what = named ? mem_.name_of(goal_.target) : fmt("over by (%.0f, %.0f)", lx(goal_.tx), goal_.ty);
+  const int n = ++progress_times_[key];
+  progress_be_[key] = clock_ + (std::min)(Tick{8} * kLeaveBeTicks, kLeaveBeTicks * (Tick{1} << (std::min)(n - 1, 3)));
+  no_progress_++;
+  journal_.log(now_, "I am getting no closer to " + what + fmt(" (%.0f m, for %.0f ticks): ", static_cast<double>(left), static_cast<double>(clock_ - pw_best_at_)) +
+                         why + fmt(". I try another way and leave it be a while (%.0f times now)", static_cast<double>(n)));
+  note_trouble(Trouble::Reach, goal_.target, named ? std::string() : key, why == "it keeps moving" ? 0.3f : 0.6f, obs);
+  if (n >= 2 && !progress_asked_.count(key)) {
+    if (const Visible* pv = nearest_person(kHearRange)) {
+      if (!(named && pv->id == goal_.target)) {
+        progress_asked_.insert(key);
+        to_say_.push_back(PendingSay{pv->id, "", "I cannot find a way to " + (named ? mem_.name_of(goal_.target) : std::string("there")) + ". Could you show me a way?"});
+        journal_.log(now_, "asking " + mem_.name_of(pv->id) + " for a way to " + what + ", in words");
+      }
+    }
+  }
+  spark(kFrustration, 0.1f);
+  abandon_goal_habit();  // the way's doing, not hers: no credit or blame (her trouble memory has it)
+  has_goal_ = false;
+  pw_on_ = false;
+}
+
+// ------------------------------------------------ Quest 29: attention
+void Mind::open_exchange(EntityId who, const std::string& why) {
+  if (!attention_on_ || who == kNoEntity) return;
+  if (exch_who_ != who) {
+    exch_who_ = who;
+    exchanges_++;
+    journal_.log(now_, mem_.name_of(who) + " " + why + ": I give them my attention until we are done");
+  }
+  exch_last_ = clock_;
+  exch_unseen_ = 0;
+}
+
+void Mind::settle_exchange(const std::string& line) {
+  if (exch_who_ == kNoEntity) return;
+  exch_who_ = kNoEntity;
+  if (!line.empty()) journal_.log(now_, line + ": I go back to what I was doing");
+}
+
+void Mind::tend_exchange(const Observation& obs) {
+  if (!attention_on_) {
+    exch_who_ = kNoEntity;
+    return;
+  }
+  if (exch_who_ == kNoEntity) return;
+  for (const auto& ps : to_say_)
+    if (ps.to == exch_who_) exch_last_ = clock_;  // her own words to them keep it open too
+  const std::string name = mem_.name_of(exch_who_);
+  if (!emergencies_.empty()) return settle_exchange("something needs me at once; " + name + " will have to wait");
+  if (visible_of(exch_who_) == nullptr) {
+    // Out of her sight beside her (behind her, a step off) is still with her: gone is out of sight and away.
+    const auto& pe = mem_.entity(exch_who_);
+    const bool away = floor_of_x(pe.lx) != floor_ || dist(lx(pe.lx), pe.ly, lx(obs.x), obs.y) > 6.f;
+    if (++exch_unseen_ >= kExchangeUnseen && away) return settle_exchange(name + " is out of my sight");
+  } else {
+    exch_unseen_ = 0;
+  }
+  // A request of theirs under way is the exchange's end: her doing it is what they wanted.
+  for (const auto& n : affect_.needs)
+    if (n.person == exch_who_ && n.request) return settle_exchange("");
+  if (follow_.who == exch_who_ || lead_.who == exch_who_) return settle_exchange("");
+  if (clock_ - exch_last_ >= kExchangeQuiet) settle_exchange(name + " has said nothing more");
+}
+
+// ------------------------------------------------ Quest 29: the battery budget
+bool Mind::trip_affordable(const Intent& it, const Observation& obs, float* need) const {
+  if (!budget_on_ || it.climb == 0 || mem_.dock == kNoEntity || obs.body.docked) return true;
+  const auto& dk = mem_.entity(mem_.dock);
+  const int dock_floor = floor_of_x(dk.lx), to = floor_ + it.climb;
+  if (std::abs(to - dock_floor) <= std::abs(floor_ - dock_floor)) return true;  // toward her dock, or no further: nothing to budget
+  // The way home from that floor: from its stairs (where these come out) up or down the flights to her dock's floor,
+  // and on from the stairs there to her dock, the walls allowed for as her own guess does (way_to's 1.3).
+  const float flights = 8.f * static_cast<float>(std::abs(to - dock_floor));
+  const float on_dock_floor = dist(floor_local_x(it.tx), it.ty, floor_local_x(dk.lx), dk.ly) * 1.3f;
+  const float way = flights + on_dock_floor;
+  const float cost_home = (way / std::max(0.2f, speed_est_)) * drain_est_ * home_way_scale_ * 1.25f;
+  const float stay = drain_est_ * static_cast<float>(kTripStayTicks) * 0.5f;  // a while there, walking half of it
+  const float n = reflex_cfg_.tired_at + cost_home + stay + kTripReserve;
+  if (need != nullptr) *need = n;
+  return obs.body.battery >= n;
+}
+
+// ------------------------------------------------ Quest 29: a way home
+int Mind::dock_floor_dir() const {
+  if (mem_.dock == kNoEntity) return 0;
+  const int f = floor_of_x(mem_.entity(mem_.dock).lx);
+  return f > floor_ ? 1 : (f < floor_ ? -1 : 0);
+}
+
+void Mind::watch_way_home(const Observation& obs) {
+  if (!way_home_on_) return;
+  const bool was = cut_off_;
+  if (obs.body.docked) {
+    cut_off_ = home_stalled_ = rest_said_ = wind_stop_said_ = false;
+    cut_by_route_ = stall_in_wind_ = wind_given_up_ = false;
+    wind_try_at_ = -1;
+    wind_try_best_ = 1e9f;
+    if (obs.body.battery >= 99.f) budget_said_.clear();  // the battery budget: said again after a full charge
+    no_route_since_ = home_best_at_ = -1;
+    home_best_ = 1e9f;
+    if (was) journal_.log(now_, "on my dock again");
+    return;
+  }
+  if (prev_intent_.act == Act::Wait && was && tired_latched_) rests_cut_off_++;
+  // The body's word: it has told her its way home before, and now tells her none.
+  if (obs.home_route >= 0.f) {
+    home_route_seen_ = true;
+    no_route_since_ = -1;
+  } else if (home_route_seen_ && no_route_since_ < 0) {
+    no_route_since_ = clock_;
+  }
+  const bool no_route = home_route_seen_ && no_route_since_ >= 0 && clock_ - no_route_since_ >= kNoRouteTicks;
+  // Her own watch: a walk home that gets her no closer. (Any walk home, chosen or the wind-down's: on the headset
+  // the body's way can stop short of the dock with no word that it does.)
+  if (home_stalled_ && (floor_ != stall_floor_ || clock_ - home_stalled_at_ >= kHomeRetryTicks)) home_stalled_ = false;  // a new floor, or a while: try it again
+  if (prev_intent_.act == Act::GoToDock && (mem_.dock != kNoEntity || obs.home_route >= 0.f)) {
+    float left = obs.home_route;
+    if (left < 0.f) {
+      const auto& dk = mem_.entity(mem_.dock);
+      left = way_to(dk.lx, dk.ly, obs);
+    }
+    if (home_best_at_ < 0 || left < home_best_ - kHomeStallGain) {
+      home_best_ = left;
+      home_best_at_ = clock_;
+    } else if (clock_ - home_best_at_ >= kHomeStallTicks && !home_stalled_) {
+      home_stalled_ = true;
+      home_stalled_at_ = clock_;
+      stall_in_wind_ = winding_down_;
+      stall_floor_ = floor_;
+      journal_.log(now_, fmt("I am getting no closer to my dock (%.0f m from it for %.0f ticks)", static_cast<double>(left),
+                             static_cast<double>(clock_ - home_best_at_)));
+      home_best_at_ = -1;
+      home_best_ = 1e9f;
+    }
+  } else {
+    home_best_at_ = -1;
+    home_best_ = 1e9f;
+  }
+  cut_off_ = no_route || home_stalled_;
+  cut_by_route_ = no_route;
+  if (cut_off_ && !was) {
+    cut_offs_++;
+    note_trouble(Trouble::CutOff, kNoEntity, std::string(), 1.f, obs);
+    journal_.log(now_, std::string("I cannot get to my dock from here (") + (no_route ? "my body knows no way home" : "I get no closer to it") +
+                           "): I will find my own way back");
+  } else if (!cut_off_ && was) {
+    rest_said_ = wind_stop_said_ = false;
+    stall_in_wind_ = wind_given_up_ = false;
+    wind_try_at_ = -1;
+    wind_try_best_ = 1e9f;
+    journal_.log(now_, no_route_since_ < 0 && obs.home_route >= 0.f ? "my body knows the way home again" : "I will try the way home again");
+  }
+}
+
 float Mind::way_to(float x, float y, const Observation& obs) const {
   const int f = floor_of_x(x);
   if (f == floor_) return dist(obs.x, obs.y, x, y);
@@ -1573,6 +1899,8 @@ Intent Mind::tick_here(const Observation& obs) {
             line += ": I leave it be a while";
           }
           journal_.log(now_, line);
+          // Quest 29: what the walk was to goes into her trouble memory, as the progress watcher's do.
+          if (!to_stairs) note_trouble(Trouble::Reach, named ? goal_.target : kNoEntity, named ? std::string() : progress_key(goal_), 0.6f, obs);
           if (to_stairs) {
             // Those stairs are let be, where they are: every record of them (their offer, weigh_options, passes them over).
             const auto& st = mem_.tag(goal_.target);
@@ -1598,6 +1926,7 @@ Intent Mind::tick_here(const Observation& obs) {
       }
     }
   }
+  watch_progress(obs);  // Quest 29: every walk she sets out on, watched
   // How fast the battery goes, from the readings; and so where tiredness
   // must begin: 15% is a floor, and it rises with the way home. "Enough to
   // get to the dock, plus a margin" (the design's rule).
@@ -1621,6 +1950,10 @@ Intent Mind::tick_here(const Observation& obs) {
     latch_cost_ = (way / std::max(0.2f, speed_est_)) * drain_est_ * home_way_scale_;
     tired_floor_ += latch_cost_ * 1.25f;
   }
+  // Quest 29: a way home. Whether she has one, and with none her tired point comes earlier, so that she acts on it
+  // while she has the charge to.
+  watch_way_home(obs);
+  if (way_home_on_ && cut_off_) tired_floor_ += kCutOffReserve;
 
   superseded_.clear();
   // Her head's turn since last tick (iteration 15), for the steps the eyes
@@ -1639,6 +1972,7 @@ Intent Mind::tick_here(const Observation& obs) {
   notice_body(obs);
   feel_touch(obs);  // Quest 14: what her hand felt of the push just made
   hear(obs);
+  tend_exchange(obs);  // Quest 29: attention
   tend_owners();  // iteration 14
   read_web(obs);
   if (can_ask()) {  // Quest 19: her advisor's answers, and a question out too long
@@ -1677,7 +2011,31 @@ Intent Mind::tick_here(const Observation& obs) {
     last_causes_ = "nature";
     last_for_ = {"nature"};
     last_against_.clear();
-    if (mem_.dock != kNoEntity && !obs.body.docked) {
+    bool wind_try = false;
+    if (way_home_on_ && cut_off_ && !obs.body.docked && !cut_by_route_ && !stall_in_wind_ && !wind_given_up_ && mem_.dock != kNoEntity) {
+      // Quest 29: what got her nowhere was a walk home she chose (its way round things), not her body's word: the
+      // wind-down's own walk, straight for her dock, is another way, and gets one try, watched as a walk home is.
+      const auto& d = mem_.entity(mem_.dock);
+      const float left = way_to(d.lx, d.ly, obs);
+      if (wind_try_at_ < 0) journal_.log(now_, "a last try: straight for my dock, not the way that got me nowhere (nature)");
+      if (wind_try_at_ < 0 || left < wind_try_best_ - kHomeStallGain) {
+        wind_try_best_ = left;
+        wind_try_at_ = clock_;
+      } else if (clock_ - wind_try_at_ >= kWindTryTicks) {
+        wind_given_up_ = true;
+      }
+      wind_try = !wind_given_up_;
+    }
+    if (way_home_on_ && cut_off_ && !obs.body.docked && !wind_try) {
+      // Quest 29: no way home she knows of: a walk would only spend what is left. She stops where she is.
+      if (!wind_stop_said_) {
+        wind_stop_said_ = true;
+        journal_.log(now_, "no way home from here: I stop where I am and keep what charge I have (nature)");
+      }
+      intent.act = Act::Wait;
+      intent.tx = obs.x;
+      intent.ty = obs.y;
+    } else if (mem_.dock != kNoEntity && !obs.body.docked) {
       const auto& d = mem_.entity(mem_.dock);
       intent.act = Act::GoToDock;
       intent.target = mem_.dock;
@@ -6499,6 +6857,18 @@ void Mind::hear(const Observation& obs) {
           break;
         }
     }
+    // Quest 29, attention: her name or a word to her opens (or keeps open) an exchange with them; a thanks, a
+    // goodbye or "never mind" settles it.
+    // (Her name alone opens it: they are about to say what they want. Whatever they say next is that, and settles it:
+    // a request, an answer, a warning, a thanks or "never mind" each take it from there.)
+    if (attention_on_ && conf >= kStopHeard && mem_.entity(who->id).person) {
+      const std::string& w0 = h.word;
+      if (w0.empty() && said == "tifa") {
+        open_exchange(who->id, "said my name");
+      } else if (exch_who_ == who->id) {
+        settle_exchange(w0 == "never mind" || w0 == "nothing" ? name + " wants nothing more" : std::string());
+      }
+    }
     // Her name alone: she looks to whoever said it, and answers.
     if (h.word.empty() && said == "tifa" && conf >= kStopHeard) {
       journal_.log(now_, name + " said my name: I look to them");
@@ -6610,6 +6980,17 @@ void Mind::hear(const Observation& obs) {
       auto at = addressed_at_.find(who->id);
       if (at == addressed_at_.end() || clock_ - at->second > kAddressedTicks) {
         journal_.log(now_, name + " said \"" + said + "\", but not to me (they did not say my name): I let it be");
+        continue;
+      }
+    }
+    // Quest 29: someone's need, as a small language model made it out of their whole sentence (one of the needs she
+    // knows, by its words): that, before her own phrase table's guess.
+    if (needs_answered_ && understood_on_ && !raw.need.empty()) {
+      const NeedSaid need = need_by_words(raw.need);
+      if (!need.empty()) {
+        understood_++;
+        journal_.log(now_, name + " said \"" + (raw.said.empty() ? raw.word : raw.said) + "\": I understand they want something " + need.words);
+        hear_need(who->id, need, obs);
         continue;
       }
     }
@@ -11427,6 +11808,15 @@ std::vector<Candidate> Mind::weigh_options(const Observation& obs, const Tempera
     // is for: someone she cannot get to ("Call out, then wait"), and a spot she got nowhere toward.
     if (it.target != kNoEntity && (it.act == Act::Approach || it.act == Act::ApproachCautiously) && person_let_be(it.target)) return;
     if (it.act == Act::Explore && it.climb == 0 && !it.home && spot_let_be(it.tx, it.ty)) return;
+    // Quest 29, attention: with someone talking with her, nothing of her own starts: what they ask, helping, getting
+    // out of danger, and what is about them, only.
+    if (exchange_open() && kind != kRequest && !toward_help && it.act != Act::Retreat && it.target != exch_who_ && it.act != Act::Wait) return;
+    // Quest 29, the battery budget: stairs away from her dock's floor only with the charge to come back (said in
+    // choose(): this is weighed for what-ifs too, and keeps no count).
+    if (budget_on_ && it.climb != 0 && !toward_help && kind != kRequest && !trip_affordable(it, obs)) return;
+
+    // Quest 29: what a walk got her no closer to waits its while, unless it is to help someone or she was asked.
+    if (progress_watch_on_ && !toward_help && kind != kRequest && is_move(it.act) && progress_let_be(it)) return;
     // Hard filters first: the reflex layer's never-fading hazards. They sit
     // outside the vote: a forbidden act never becomes an option at all.
     const bool target_is_person = it.target != kNoEntity && mem_.entity(it.target).person;
@@ -11664,7 +12054,10 @@ std::vector<Candidate> Mind::weigh_options(const Observation& obs, const Tempera
       }
     }
     // Tired with no known dock: looking around is also looking for the dock.
-    const bool dock_hunt = a.tired > 0.f && mem_.dock == kNoEntity;
+    // Quest 29: tired with no way home, and charge enough left to look (above her tired point before the way home
+    // was lost): looking around is looking for a way back to her dock, with the battery's want behind it.
+    const bool way_search = way_home_on_ && cut_off_ && a.tired > 0.f && !obs.body.docked && obs.body.battery > tired_floor_ - kCutOffReserve;
+    const bool dock_hunt = (a.tired > 0.f && mem_.dock == kNoEntity) || way_search;
     auto explore_estimate = [&](int visits, float tx, float ty, std::string& why) {
       Estimate est;
       // E goes looking for the new; I prefers the familiar but still looks.
@@ -11680,7 +12073,7 @@ std::vector<Candidate> Mind::weigh_options(const Observation& obs, const Tempera
     // not been at, the dock when she is tired, and everything else are as ever.)
     if (found && best_visits > 0 && !dock_hunt && reflect_resting() && !someone_needs_me && emergencies_.empty()) found = false;
     if (found) {
-      std::string why = dock_hunt ? "look for the dock" : (best_visits == 0 ? "look somewhere new" : "look around");
+      std::string why = way_search ? "look for a way back to my dock" : dock_hunt ? "look for the dock" : (best_visits == 0 ? "look somewhere new" : "look around");
       const Estimate est = explore_estimate(best_visits, ex.tx, ex.ty, why);
       if (best_around != kNoEntity) why += " (giving " + mem_.name_of(best_around) + " a wide berth)";
       const size_t before = cands.size();
@@ -11689,7 +12082,7 @@ std::vector<Candidate> Mind::weigh_options(const Observation& obs, const Tempera
       // Tired, no dock known, and no way home the body knows either
       // (iteration 15.1): looking for the dock carries the battery's want,
       // so it is not outvoted by whatever she was at; said once.
-      if (dock_hunt && obs.home_route < 0.f && cands.size() > before) {
+      if (dock_hunt && (obs.home_route < 0.f || way_search) && cands.size() > before) {
         Candidate& c = cands.back();
         c.desire += t.w.tired * a.tired;
         c.score = vote(c) + c.extra;
@@ -12862,7 +13255,49 @@ std::vector<Candidate> Mind::weigh_options(const Observation& obs, const Tempera
     }
   }
 
-  if (a.tired > 0.f && mem_.dock != kNoEntity && !obs.body.docked) {
+  // Quest 29: with no way home, she gets herself back: the stairs toward her dock's floor (the way she came), and,
+  // tired with no way left, a rest where she is to save charge. Not a walk toward a dock she cannot reach.
+  const bool no_way_home = way_home_on_ && cut_off_ && !obs.body.docked;
+  if (no_way_home) {
+    const int dir = dock_floor_dir();
+    if (dir != 0)
+      for (const auto& e : mem_.entities) {
+        if (e.person || e.seen == 0 || floor_of_x(e.lx) != floor_) continue;
+        const int goes = stairs_go(e.id);
+        if (!(goes & (dir > 0 ? 1 : 2)) || stairs_let_be(e)) continue;  // (stairs that got her nowhere wait their while)
+        Intent up;
+        up.act = Act::Explore;
+        up.target = e.id;
+        up.tx = e.lx;
+        up.ty = e.ly;
+        up.climb = dir;
+        const std::string why = std::string(dir > 0 ? "go up the stairs" : "go down the stairs") + ": back toward my dock, my own way";
+        const size_t before = cands.size();
+        add(up, Estimate{}, why, false, kLookNew);
+        if (cands.size() > before) {
+          Candidate& c = cands.back();
+          c.desire = std::max(c.desire, t.w.tired * a.tired);
+          c.extra += kRetracePull;
+          c.score = vote(c) + c.extra;
+        }
+      }
+    if (a.tired > 0.f && obs.body.battery <= tired_floor_ - kCutOffReserve) {  // (above it, she looks for a way back first)
+      Intent rest;
+      rest.act = Act::Wait;
+      rest.tx = obs.x;
+      rest.ty = obs.y;
+      const size_t before = cands.size();
+      add(rest, Estimate{}, "tired, with no way home: I rest here and keep my charge");
+      if (cands.size() > before) {
+        Candidate& c = cands.back();
+        c.desire = 0.9f * t.w.tired * a.tired;
+        c.score = vote(c) + c.extra;
+      }
+    }
+  }
+  if (no_way_home) {
+    // (no walk toward a dock she cannot reach)
+  } else if (a.tired > 0.f && mem_.dock != kNoEntity && !obs.body.docked) {
     const auto& dk = mem_.entity(mem_.dock);
     Intent it;
     it.act = Act::GoToDock;
@@ -13212,7 +13647,7 @@ Intent Mind::choose(const Observation& obs) {
   // view, not checked yet, and someone whose word stands within speaking
   // distance. She asks them before she tries it: once per person and thing,
   // one question at a time. Their answer is about that thing.
-  if (questions_.empty() || clock_ - questions_.back().when > answer_ticks_) {
+  if (!exchange_open() && (questions_.empty() || clock_ - questions_.back().when > answer_ticks_)) {  // (Quest 29: not while someone talks with her)
     questions_.clear();
     for (const auto& tv : visible_) {
       const auto& t = mem_.entity(tv.id);
@@ -13316,7 +13751,41 @@ Intent Mind::choose(const Observation& obs) {
     journal_.log(now_, "tired, and I do not know where my dock is: I look for it");
   }
   const std::int64_t searched = searches_;
+  if (budget_on_ && mem_.dock != kNoEntity && !obs.body.docked && !budget_said_.count(floor_)) {
+    // Quest 29, the battery budget, said once a floor: stairs here that lead away from her dock's floor, and too
+    // little charge to come back by them.
+    const int dock_floor = floor_of_x(mem_.entity(mem_.dock).lx);
+    for (const auto& e : mem_.entities) {
+      if (e.person || e.seen == 0 || floor_of_x(e.lx) != floor_) continue;
+      const int goes = stairs_go(e.id);
+      for (int dir = 1; dir >= -1 && !budget_said_.count(floor_); dir -= 2) {
+        if (!(goes & (dir > 0 ? 1 : 2)) || std::abs(floor_ + dir - dock_floor) <= std::abs(floor_ - dock_floor)) continue;
+        Intent up;
+        up.act = Act::Explore;
+        up.target = e.id;
+        up.tx = e.lx;
+        up.ty = e.ly;
+        up.climb = dir;
+        float need = 0.f;
+        if (trip_affordable(up, obs, &need)) continue;
+        budget_said_.insert(floor_);
+        trips_declined_++;
+        journal_.log(now_, std::string("not enough charge to go ") + (dir > 0 ? "up" : "down") +
+                               fmt(" and come back (%.0f%% of the %.0f%% it would take): I stay on this floor for now",
+                                   static_cast<double>(obs.body.battery), static_cast<double>(need)));
+      }
+    }
+  }
   std::vector<Candidate> cands = weigh_options(obs, Temperament{personality_, weights_}, spots);
+  if (learn_trouble_on_ && !troubles_.empty())  // Quest 29: what her trouble memory makes of each walk
+    for (auto& c : cands) {
+      if (c.kind == kRequest || !is_move(c.intent.act) || c.intent.act == Act::GoToDock) continue;
+      const float w = trouble_of(c.intent);
+      if (std::fabs(w) < 0.02f) continue;
+      const float p = kTroublePull * w * (c.toward_help ? 0.3f : 1.f);
+      c.score -= p;
+      c.extra -= p;
+    }
   searches_weighed_ += searches_ - searched;
   // Going back to what an emergency broke into (iteration 10): if it is still
   // on offer, it is held as a goal under way is held; whether it is still
@@ -13371,6 +13840,14 @@ Intent Mind::choose(const Observation& obs) {
   const float warmth = soft_choice_ ? soft_warmth(someone_needs_me, cands) : 0.f;
 
   std::sort(cands.begin(), cands.end(), [](const Candidate& x, const Candidate& y) { return x.score > y.score; });
+  if (learn_trouble_on_) {  // Quest 29: what else was on offer, for thinking back on a walk that cost her
+    alts_now_.clear();
+    for (const auto& c : cands) {
+      if (!is_move(c.intent.act) || c.intent.act == Act::GoToDock) continue;
+      alts_now_.push_back({progress_key(c.intent), intent_phrase(c.intent, true)});
+      if (alts_now_.size() >= 4) break;
+    }
+  }
   // Quest 20: following someone until released. Not a choice weighed now:
   // she is doing as she was asked, before any thinking it over; only someone
   // in trouble, a danger or her battery come first (follow_act says).
@@ -17255,8 +17732,9 @@ int Mind::pick_for_need(const Observation& obs, std::string& line, bool again) {
     float best = 0.f;
     for (const auto& k : kinds) {
       std::string use;
-      const float f = kind_fit(k, l.need.about, &use);
+      float f = kind_fit(k, l.need.about, &use);
       if (f <= 0.f) continue;
+      if (learn_trouble_on_) f *= 1.f - 0.8f * std::clamp(trouble_weight("m" + l.need.about + ">" + k), 0.f, 1.f);  // Quest 29: taken for it before, wrongly
       fit[k] = f;
       if (f > best + 1e-6f) {
         best = f;
@@ -17269,6 +17747,8 @@ int Mind::pick_for_need(const Observation& obs, std::string& line, bool again) {
       else ++it;
     }
     if (fit.empty()) best_kind.clear();
+    last_need_about_ = l.need.about;  // Quest 29: what she took for the need, for her trouble memory if it was not so
+    last_need_kind_ = best_kind;
   }
   l.kinds.clear();
   float top = 0.f;
@@ -17571,6 +18051,7 @@ bool Mind::lead_act(const Observation& obs, const std::vector<Candidate>& cands,
     }
     if (l.thing == kNoEntity && clock_ >= l.look_until) {
       to_say_.push_back(PendingSay{who, "", "I could not find one. Sorry."});
+      note_mapping_trouble(last_need_about_, last_need_kind_, 0.5f);  // Quest 29
       end_lead("I looked for one with " + name + ", and found none", 4);
       return false;
     }
@@ -17708,6 +18189,7 @@ bool Mind::lead_act(const Observation& obs, const std::vector<Candidate>& cands,
       if (c.intent.act == Act::Explore && c.intent.climb == 0 && (go == nullptr || (go->kind != kLookNew && c.kind == kLookNew))) go = &c;
     if (go == nullptr) {
       to_say_.push_back(PendingSay{who, "", "I could not find one. Sorry."});
+      note_mapping_trouble(last_need_about_, last_need_kind_, 0.5f);  // Quest 29
       end_lead("I have nowhere more to look for one with " + name, 4);
       return false;
     }

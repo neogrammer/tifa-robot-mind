@@ -441,6 +441,24 @@ int asks_of_thing(const std::string& heard) {
   return 0;
 }
 
+std::vector<std::string> need_words_all() {
+  std::vector<std::string> out;
+  for (const auto& e : need_table())
+    if (std::find(out.begin(), out.end(), e.words) == out.end()) out.push_back(e.words);
+  return out;
+}
+
+NeedSaid need_by_words(const std::string& words) {
+  NeedSaid out;
+  for (const auto& e : need_table())
+    if (words == e.words) {
+      out.about = e.about;
+      out.words = e.words;
+      break;
+    }
+  return out;
+}
+
 NeedSaid need_said(const std::string& heard) {
   NeedSaid out;
   std::vector<std::string> words = split(tidy_words(heard));

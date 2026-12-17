@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "advisor.h"
+#include "understand.h"
 #include "net.h"
 #include "tifa/advisor_c_api.h"
 #include "tifa/json_min.h"
@@ -1087,6 +1088,62 @@ TEST(live_server) {
 }
 
 }  // namespace
+
+// Quest 29: understanding. A sentence goes as a card whose form allows only her phrases, her needs, a thing and a
+// "not"; the meaning comes back in her words; anything off her lists is dropped.
+TEST(understanding_turns_a_sentence_into_her_words) {
+  const std::vector<std::string> phrases = {"come here", "stop", "careful", "thank you"};
+  const std::vector<std::string> needs = {"for sitting on", "for washing hands", "for washing clothes"};
+  const Value form = parse(tifa::advisor::understand_schema(phrases, needs));
+  CHECK(form["properties"]["phrase"]["enum"].size() == 5 && form["properties"]["phrase"]["enum"][4].as_string() == "none");
+  CHECK(form["properties"]["need"]["enum"].size() == 4 && form["properties"]["need"]["enum"][1].as_string() == "for washing hands");
+  CHECK(form["required"].size() == 4 && !form["additionalProperties"].as_bool());
+  FakeServer server;
+  Canned card;
+  card.body = answer_content("{\"phrase\":\"none\",\"need\":\"for washing hands\",\"thing\":\"\",\"negated\":false}");
+  card.delay_ms = 50;
+  server.script({card});
+  Options o = tifa::advisor::understand_options("127.0.0.1", server.port());
+  CHECK(o.suggestions == 1 && o.reason_chars == 0 && o.answer_ms <= 10000);
+  Advisor adv(o);
+  const std::uint64_t id = adv.ask(tifa::advisor::understand_context("where can I wash my hands", phrases, needs));
+  CHECK(id != 0);
+  const auto got = gather(adv, 1, 6000);
+  CHECK(got.size() == 1);
+  if (got.size() == 1) {
+    tifa::advisor::Meaning m;
+    std::string err;
+    CHECK_MSG(tifa::advisor::parse_meaning(got[0].answer, phrases, needs, m, err), err);
+    CHECK(m.phrase.empty() && m.need == "for washing hands" && m.thing.empty() && !m.negated);
+  }
+  const auto seen = server.seen();
+  CHECK(seen.size() == 1);
+  if (seen.size() == 1) CHECK_MSG(has(user_of(seen[0].body), "where can I wash my hands"), user_of(seen[0].body));
+  // "don't touch the oven": a phrase, a thing and a not; and an answer off her lists (a server with no grammar)
+  // keeps only what is hers.
+  tifa::advisor::Meaning m;
+  std::string err;
+  CHECK(tifa::advisor::parse_meaning("{\"phrase\":\"careful\",\"need\":\"none\",\"thing\":\"the oven\",\"negated\":true}", phrases, needs, m, err));
+  CHECK(m.phrase == "careful" && m.need.empty() && m.thing == "the oven" && m.negated);
+  CHECK(tifa::advisor::parse_meaning("{\"phrase\":\"dance\",\"need\":\"for flying\",\"thing\":\"\",\"negated\":false}", phrases, needs, m, err));
+  CHECK(m.phrase.empty() && m.need.empty());
+  CHECK(!tifa::advisor::parse_meaning("not json", phrases, needs, m, err) && !err.empty());
+  // The C API gives the same, for the headset.
+  const Value c = parse(tifa_advisor_understand_context("sit down please", "[\"stop\"]", "[\"for sitting on\"]"));
+  CHECK(c["question"].as_string() == "The person said: \"sit down please\"" && !c["schema"].as_string().empty());
+  const Value r = parse(tifa_advisor_parse_meaning("{\"phrase\":\"none\",\"need\":\"for sitting on\",\"thing\":\"\",\"negated\":false}", "[\"stop\"]",
+                                                   "[\"for sitting on\"]"));
+  CHECK(r["ok"].as_bool() && r["need"].as_string() == "for sitting on");
+  // The understanding server's options as the headset makes its advisor from them: understand_options, as JSON
+  // that tifa_advisor_create takes.
+  const Value uo = parse(tifa_advisor_understand_options("", 0));
+  CHECK(uo["host"].as_string() == "192.168.0.7" && uo["port"].as_number() == 8083 && uo["suggestions"].as_number() == 1 && uo["reason_chars"].as_number() == 0);
+  const Value uo2 = parse(tifa_advisor_understand_options("10.0.0.9", 9000));
+  CHECK(uo2["host"].as_string() == "10.0.0.9" && uo2["port"].as_number() == 9000);
+  tifa_advisor* made = tifa_advisor_create(tifa_advisor_understand_options("127.0.0.1", 9));
+  CHECK_MSG(made != nullptr, tifa_advisor_last_error());
+  if (made != nullptr) tifa_advisor_destroy(made);
+}
 
 int main() {
   std::string err;

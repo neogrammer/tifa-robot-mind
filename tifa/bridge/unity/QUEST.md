@@ -769,3 +769,16 @@ who it was`); after she shows someone a thing, their "no" is for that thing, not
 leading someone slower than her, fewer `has fallen behind: I wait for them` and `has caught up: on we go`; `I keep
 calling it ..., but I am not sure of it now` after a no for a name she read; no ask on the wrist while she is asleep
 on her dock; the six need lines at the top of the say page.
+
+## Understanding a sentence (Quest 29, q45)
+
+`TifaUnderstand.cs` (added beside TifaClient when TifaClient's **Understand Sentences** is ticked and a TifaAdvisor
+is there): the sentence the ears' second recognizer heard (`check`) goes to the small model on the Pi
+(`tifa-understand`, port 8083, set up by `advisor/understand-setup.sh`), which answers only in her format: one of her
+phrases or none, one of her needs or none, a thing named, and whether they said not to. Once the server has answered
+and while it answers, a heard word waits up to **Hold Seconds** (3) for its sentence's meaning and goes to her with
+`said`, `need`, `thing` and `negated`; otherwise at once with `said` alone, as before. "stop" never waits. The lists
+come from the mind's library (`tifa_phrases_json`, `tifa_need_words_json`), the options and the card from the
+advisor's (`tifa_advisor_understand_options`, `_context`, `tifa_advisor_parse_meaning`). Read-only on the component:
+asked, answered, needs made out, late, failed, the last sentence and its meaning; on TifaClient, words understood and
+words not waited for.

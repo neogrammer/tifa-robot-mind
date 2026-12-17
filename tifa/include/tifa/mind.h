@@ -1522,6 +1522,62 @@ class Mind {
   void set_doors_kept(bool on) { doors_kept_ = on; }
   bool doors_kept_on() const { return doors_kept_; }
   int doors_kept() const { return doors_kept_count_; }  // doors gone to out of her sight, or for a way her body found shut
+  // Quest 29 (the user, 14 December 2026: "i want us to build her that way", after his q44 run, where she went down to
+  // the basement, her body found no way back up, and tired at 20% she walked toward her dock 580 ticks without a word
+  // until she hibernated off it). "A way home" (`set_way_home`, on; off: the q44 mind). She knows when she cannot get
+  // home: her body has told her its way home before and now has none (a few ticks on end), or a walk home has got her
+  // no closer for a while. Then she gets herself back, asking nobody (the user: not "plug me in"): she says so once,
+  // her tired point comes earlier (she acts while she has charge), she does not walk toward a dock she cannot reach,
+  // she goes back the way she came (the stairs toward her dock's floor), looks round this floor for another way when
+  // those stairs get her nowhere, and with no way left and tired she rests where she is to save charge, trying the way
+  // home again now and then. Wound down with no way home she stops where she is. She still hibernates at 4%.
+  void set_way_home(bool on) { way_home_on_ = on; }
+  bool way_home_on() const { return way_home_on_; }
+  bool cut_off() const { return cut_off_; }
+  int cut_offs() const { return cut_offs_; }  // times she found she could not get home
+  int rests_cut_off() const { return rests_cut_off_; }  // ticks rested to save charge with no way home
+  // Quest 29, the battery budget (`set_battery_budget`, on): stairs away from her dock's floor are taken only with
+  // the charge to come back: what the way home from that floor costs (from the stairs there, the flights back, the
+  // walk to her dock), a while on that floor (kTripStayTicks), and kTripReserve over her tired point. Short of it she
+  // does not go (said once a floor), unless she was asked or someone needs her there.
+  void set_battery_budget(bool on) { budget_on_ = on; }
+  bool battery_budget_on() const { return budget_on_; }
+  int trips_declined() const { return trips_declined_; }
+  // Quest 29, attention (`set_attention`, on): her name said to her alone opens an exchange with that
+  // person, and she stays with them until it is settled: they ask for something (and her doing it takes over), thank
+  // her or say goodbye or "never mind", are quiet kExchangeQuiet ticks, or go out of her sight. Meanwhile nothing of
+  // her own starts (no walk, no question of hers): only what they ask, helping someone, and getting out of danger.
+  void set_attention(bool on) { attention_on_ = on; }
+  bool attention_on() const { return attention_on_; }
+  EntityId attending_to() const { return exch_who_; }
+  int exchanges() const { return exchanges_; }
+  // Quest 29, understanding (`set_understood`, on): a heard sentence that a small language model made out as one of
+  // the needs she knows (Heard::need) is taken as that need, before her phrase table's guess.
+  void set_understood(bool on) { understood_on_ = on; }
+  int understood() const { return understood_; }
+  // Quest 29, the progress watcher (`set_progress_watch`, on): every walk she sets out on (to a thing, a person, a
+  // spot, to fetch someone; not following or leading, whose own rules watch them, nor the stairs' and the dock's) is
+  // watched. No closer by kProgressGain for kProgressTicks: she stops, says why as best she can tell (something keeps
+  // getting in her way, it keeps moving, the way she is going does not take her there), leaves it be a while (longer
+  // each time, as the stairs' rule), and the second time she asks someone in earshot for a way there, in words. Each
+  // such failure is put in her trouble memory (set_learn_from_trouble), which is hers to learn from.
+  void set_progress_watch(bool on) { progress_watch_on_ = on; }
+  bool progress_watch_on() const { return progress_watch_on_; }
+  int no_progress() const { return no_progress_; }  // walks she gave up as getting her no closer
+  // Quest 29, "she learns from her own mistakes" (`set_learn_from_trouble`, on). Her failures become her own data,
+  // not new rules: each one (a walk that got her no closer, being cut off from her dock, a thing she took for a need
+  // that was not it) puts weight on what it was about, at three levels: the thing or spot itself, its kind, and the
+  // room it is in (for a need, the need and the kind she took for it). The weights lower what she makes of like
+  // choices next time (a little, never to nothing: she still tries), make her give up sooner on a walk like one that
+  // failed, and fade with time and with a success. Her reflection lane's second job: now and then she thinks back on
+  // her worst trouble not yet thought over, says what else she could have done then, and gives that a little pull
+  // (a replay of the choice, with the other move). Saved with her memory ("troubles").
+  void set_learn_from_trouble(bool on) { learn_trouble_on_ = on; }
+  bool learn_from_trouble_on() const { return learn_trouble_on_; }
+  float trouble_weight(const std::string& key) const;  // its weight now (faded); below 0: a pull, from a replay
+  float trouble_of(const Intent& it) const;            // what her trouble memory makes of a walk like this
+  int troubles_noted() const { return troubles_noted_; }
+  int troubles_reviewed() const { return troubles_reviewed_; }
   // Quest 28 (the user, 27 November: his eight picks after his q43b run and the sweeps of Quest 27), six rules of
   // her mind, each behind a switch that is on (all six off: the q43b mind).
   // "Two people at one spot" (found in the sweeps of Quest 27: Jo and Sam, both hurt, 14 cm apart, one sighting to
@@ -2943,6 +2999,103 @@ class Mind {
   static constexpr int kFloorQuiet = 400, kFloorLong = 1200;
   int stairs_go(EntityId id) const;                 // stairs: 1 up, 2 down, 3 both; 0 not stairs
   float way_to(float x, float y, const Observation& obs) const;  // how far, a floor's stairs counted
+  // Quest 29: a way home (set_way_home).
+  void watch_way_home(const Observation& obs);
+  int dock_floor_dir() const;  // toward her dock's floor from hers: 1 up, -1 down, 0 there (or no dock known)
+  bool way_home_on_ = true;
+  bool home_route_seen_ = false;  // her body has told her its way home at least once
+  Tick no_route_since_ = -1;      // since when it tells her none
+  bool home_stalled_ = false;     // a walk home got her no closer
+  Tick home_stalled_at_ = -1;
+  float home_best_ = 1e9f;        // a walk home: the least way left so far, and when
+  Tick home_best_at_ = -1;
+  bool cut_off_ = false;
+  int cut_offs_ = 0;
+  int rests_cut_off_ = 0;
+  bool rest_said_ = false;
+  bool wind_stop_said_ = false;
+  int stall_floor_ = 0;           // the floor a walk home got her no closer on
+  // The wind-down's own walk, straight for her dock, given one watched try when what got her nowhere was a chosen
+  // walk home and not her body's word (Quest 29, the reader test's life 5: a walk round a hot box that went to and
+  // fro, where the wind-down's straight walk took her home in 10 ticks).
+  bool cut_by_route_ = false;     // the cut-off is her body's word that it knows no way home
+  bool stall_in_wind_ = false;    // the walk home that got her nowhere was the wind-down's own
+  bool wind_given_up_ = false;    // the wind-down's straight walk got her no closer either
+  Tick wind_try_at_ = -1;
+  float wind_try_best_ = 1e9f;
+  static constexpr Tick kWindTryTicks = 30;
+  // Quest 29: the battery budget.
+  bool trip_affordable(const Intent& it, const Observation& obs, float* need = nullptr) const;
+  bool budget_on_ = true;
+  int trips_declined_ = 0;
+  std::set<int> budget_said_;
+  static constexpr Tick kTripStayTicks = 600;
+  // Quest 29: attention.
+  void open_exchange(EntityId who, const std::string& why);
+  void tend_exchange(const Observation& obs);
+  void settle_exchange(const std::string& line);
+  bool exchange_open() const { return attention_on_ && exch_who_ != kNoEntity; }
+  bool attention_on_ = true;
+  EntityId exch_who_ = kNoEntity;
+  Tick exch_last_ = 0, exch_unseen_ = 0;
+  int exchanges_ = 0;
+  bool understood_on_ = true;
+  int understood_ = 0;
+  static constexpr Tick kExchangeQuiet = 50;   // about 10 s on the headset with no word from them or her
+  static constexpr Tick kExchangeUnseen = 15;
+  static constexpr float kTripReserve = 10.f;
+  // Quest 29: the progress watcher.
+  void watch_progress(const Observation& obs);
+  std::string progress_key(const Intent& g) const;  // what a walk is to: a thing or person, or a 2 m cell of a floor
+  bool progress_let_be(const Intent& it) const;
+  bool progress_watch_on_ = true;
+  bool pw_on_ = false;
+  std::string pw_key_;
+  float pw_best_ = 0.f, pw_x0_ = 0.f, pw_y0_ = 0.f;
+  Tick pw_best_at_ = 0, pw_since_ = 0;
+  int pw_bumps_ = 0;
+  int no_progress_ = 0;
+  std::map<std::string, Tick> progress_be_;    // what a walk got her no closer to, let be until then
+  std::map<std::string, int> progress_times_;  // how often
+  std::set<std::string> progress_asked_;       // asked someone for a way there
+  static constexpr Tick kProgressTicks = 90;
+  // Quest 29: her trouble memory.
+  enum class Trouble { Reach, CutOff, Mapping };
+  void note_trouble(Trouble kind, EntityId target, const std::string& spot_key, float cost, const Observation& obs);
+  void note_mapping_trouble(const std::string& about, const std::string& kind, float cost);
+  void review_troubles();
+  void add_trouble(const std::string& key, float w);
+  std::vector<std::string> trouble_keys(const Intent& it) const;
+  struct TroubleMark {
+    float weight = 0.f;
+    int times = 0, goods = 0;
+    Tick last = 0;
+  };
+  struct TroubleEvent {
+    std::string what, why_line;
+    std::vector<std::string> keys;
+    std::vector<std::pair<std::string, std::string>> alts;  // what else was on offer then: its key and its words
+    float cost = 0.f;
+    Tick when = 0;
+    bool reviewed = false;
+  };
+  bool learn_trouble_on_ = true;
+  std::map<std::string, TroubleMark> troubles_;
+  std::vector<TroubleEvent> trouble_events_;
+  std::vector<std::pair<std::string, std::string>> alts_now_, goal_alts_;
+  std::string last_need_about_, last_need_kind_;
+  Tick next_review_ = 1500;
+  int troubles_noted_ = 0, troubles_reviewed_ = 0;
+  static constexpr Tick kTroubleHalf = 20000;      // a weight halves in this long (about 70 minutes on the headset)
+  static constexpr float kTroublePull = 0.12f;     // what a weight of 1 takes off a like choice's score
+  static constexpr Tick kReviewTicks = 1500;       // how often she thinks back, awake and not busy
+  static constexpr float kProgressGain = 1.f;
+  static constexpr Tick kNoRouteTicks = 10;     // the body's word of no way home, a couple of seconds on end
+  static constexpr Tick kHomeStallTicks = 60;   // a walk home no closer by kHomeStallGain this long
+  static constexpr float kHomeStallGain = 1.f;
+  static constexpr Tick kHomeRetryTicks = 400;  // a walk home that got her no closer is tried again after this
+  static constexpr float kCutOffReserve = 15.f; // her tired point comes this much earlier with no way home
+  static constexpr float kRetracePull = 0.16f;  // the stairs back toward her dock, over looking round (twice a wish)
   static float lx(float x) { return floor_local_x(x); }         // a floor's own x, for what she says
   int floor_ = 0;
   std::set<int> floors_been_;

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tifa {
@@ -90,6 +91,9 @@ struct Sighting {
 // People are described by qualities like anything else; two the mind reads
 // for the rescue order only are "age" (child | adult) and "sex" (female | male).
 struct Heard {
+  Heard() = default;
+  Heard(float hx, float hy, std::string w, float c = 1.f) : x(hx), y(hy), word(std::move(w)), conf(c) {}  // (Quest 29: the
+  // fields below are left out by every older braced Heard{x, y, word, conf})
   float x = 0.f, y = 0.f;
   std::string word;
   // How sure the ears are of the words (iteration 12): 1 when the body gives
@@ -97,6 +101,14 @@ struct Heard {
   // counts; below that she asks back ("Did you say \"help\"?") rather than
   // act on it, except a "stop", which counts from kStopHeard.
   float conf = 1.f;
+  // Quest 29: what a small language model made of the whole sentence (the ears' free recognizer's words), when the
+  // body asked one (advisor/understand.h). `said`: the sentence. `need`: which of the needs she knows it is, by its
+  // words ("for washing hands"), or empty. `thing`: a thing it names, in its words, or empty. `negated`: it said not
+  // to ("don't touch that"). Empty, as everywhere before: her own phrase table only.
+  std::string said;
+  std::string need;
+  std::string thing;
+  bool negated = false;
 };
 
 // A sound that is not words (iteration 13): a noise her ears picked up, with

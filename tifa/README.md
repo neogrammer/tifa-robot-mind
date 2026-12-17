@@ -4272,3 +4272,42 @@ The probes (`tools/probes/`): `needprobe.cpp --q28` (with `--q43b`, `--vic S`, `
 `--behind`: a fifth line, what four of the rules promise), `thingsprobe.cpp --lose-all P` and `--q43b`; with the
 q43b-built probes (`Q43B_MIND`) every `--q43b` row to the last digit. The sweeps against `baseline/sweeps-quest-27/`:
 `baseline/sweeps-quest-28/README.md` says what moves, by which rule.
+
+## Tifa on the Quest 29: she keeps herself alive, understands people, learns from her own mistakes (15 December 2026, q45)
+
+After his q44 run the user asked what it takes to get her autonomous generally, and set three items: she keeps herself
+alive, she understands people, she learns from her own mistakes. Never "plug me in" (his "no"): she gets herself
+home, and asking for help means asking for a way, in words. Six rules in her mind, each behind a switch that is on
+(all six off: the q44 mind, every file of the sweeps of Quest 28 byte for byte), the understanding server's C API and
+four Unity scripts.
+
+* **A way home** (`set_way_home`): her body told her its way home before and now has none (10 ticks), or a walk home
+  got her no closer by 1 m in 60 ticks: "I cannot get to my dock from here (...): I will find my own way back". Her
+  tired point comes 15% earlier; the stairs toward her dock's floor are offered with a pull; above her old tired
+  point a look around is a look for a way back, at or below it a rest where she is. Wound down with no way home she
+  stops where she is and keeps what charge she has, but when what got her nowhere was a walk she chose (its way round
+  things) and not her body's word, the wind-down's own straight walk gets one try, watched as a walk home is (30
+  ticks): "a last try: straight for my dock, not the way that got me nowhere".
+* **The progress watcher** (`set_progress_watch`): every walk to a thing, person or spot (not following, leading, the
+  stairs or her dock, which have their own) no closer by 1 m for 90 ticks: why, as best she can tell; left be 100,
+  200, 400, 800 ticks; the second time "I cannot find a way to X. Could you show me a way?" to someone in earshot.
+* **The battery budget** (`set_battery_budget`): stairs away from her dock's floor only with the charge for the way
+  back from there, a while there, and 10% over her tired point.
+* **Attention** (`set_attention`): her name alone opens an exchange with that person; until they say what they want,
+  are quiet 50 ticks, go out of sight and away, or something breaks in, nothing of her own starts.
+* **Understanding** (`set_understood`): `Heard` has `said`, `need`, `thing`, `negated`; a need a small model made out
+  of the sentence is taken as that need before her phrase table's guess. `advisor/understand.{h,cpp}` (the card),
+  `advisor/understand-setup.sh` (the Pi: Qwen2.5 1.5B as `tifa-understand` on port 8083), the C API
+  (`tifa_advisor_understand_options`, `_context`, `tifa_advisor_parse_meaning`; the bridge's `tifa_phrases_json` and
+  `tifa_need_words_json`), and on the headset `TifaUnderstand.cs` with TifaClient holding a heard word up to 3 s for
+  its sentence's meaning (only once the server has answered; "stop" never waits).
+* **Her trouble memory** (`set_learn_from_trouble`): each failure weighs on what it was about (the thing or spot, its
+  kind, its room; a floor for climbs and cut-offs; a need and the kind she took for it), lowers like choices and her
+  patience on like walks, fades (half in 20,000 ticks) and wears down with a success; a room's weight is on going into
+  it, not on walks within the room she is in (the soak's drop world: ten turns of backing away from the stove and
+  going to her dock, 3 again with it). The reflection lane's second job: every 1,500 ticks her worst trouble not yet
+  thought over, and what she could have tried instead. Saved as `troubles`.
+
+Tests: eight new behaviour tests (a way home, no way home at all, the budget, the watcher and her learning, with her
+trouble memory off no sooner, attention, a need made out, troubles saved, a room's weight), the advisor's
+understanding test and the native test of the two lists. The sweeps: `baseline/sweeps-quest-29/` (its README).

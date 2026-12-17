@@ -1,5 +1,7 @@
 // Tifa as a library (Tifa on the Quest, phase 1): see include/tifa/c_api.h.
 #define TIFA_NATIVE_BUILD 1
+#include "tifa/words.h"
+#include "tifa/json_min.h"
 #include "tifa/c_api.h"
 
 #include <string>
@@ -13,7 +15,7 @@ struct tifa_bridge {
 
 namespace {
 std::string g_last_error;
-const char* kVersion = "tifa 28 (T.I.F.A. q44, 27 November 2026: her advisor, her eyes' matcher, Wikipedia in her sleep; following until released, calls gone to all the way; needs answered, near shown, far led; her hand that holds, doors and light switches; her advisor's slow lane, her waits for an answer from when her voice ends; her reflection lane, a door filed by her eyes; stairs that get her nowhere let be, and called the stairs; her weighted choice by dice of her own; one person, one record, an end to a need nobody can be found for; who and where she cannot get to, let be; her copies of the stairs made one, a face kept through gaps, strangers who fade, a no remembered, longer waits for things, a door kept to while she leads; two people at one spot, a voice by where it came from, a no to the right ask, a steady lead, still things still, a read name doubted)";
+const char* kVersion = "tifa 29 (T.I.F.A. q45, 15 December 2026: her advisor, her eyes' matcher, Wikipedia in her sleep; following until released, calls gone to all the way; needs answered, near shown, far led; her hand that holds, doors and light switches; her advisor's slow lane, her waits for an answer from when her voice ends; her reflection lane, a door filed by her eyes; stairs that get her nowhere let be, and called the stairs; her weighted choice by dice of her own; one person, one record, an end to a need nobody can be found for; who and where she cannot get to, let be; her copies of the stairs made one, a face kept through gaps, strangers who fade, a no remembered, longer waits for things, a door kept to while she leads; two people at one spot, a voice by where it came from, a no to the right ask, a steady lead, still things still, a read name doubted; a way home, a watch on every walk, a battery budget, attention until they say what they want, understanding a sentence, her trouble memory)";
 }  // namespace
 
 extern "C" {
@@ -21,6 +23,29 @@ extern "C" {
 const char* tifa_bridge_version(void) { return kVersion; }
 
 const char* tifa_bridge_last_error(void) { return g_last_error.c_str(); }
+
+// Quest 29: the needs she knows, by their words, as a JSON array (for the understanding server's lists).
+const char* tifa_need_words_json(void) {
+  static std::string out;
+  if (out.empty()) {
+    tifa::json::Value a = tifa::json::Value::array();
+    for (const auto& w : tifa::need_words_all()) a.push(w);
+    out = a.dump();
+  }
+  return out.c_str();
+}
+
+// Quest 29: the phrases she knows (her ears' grammar and her phrase table), as a JSON array (the understanding
+// server's other list).
+const char* tifa_phrases_json(void) {
+  static std::string out;
+  if (out.empty()) {
+    tifa::json::Value a = tifa::json::Value::array();
+    for (const auto& w : tifa::all_phrases()) a.push(w);
+    out = a.dump();
+  }
+  return out.c_str();
+}
 
 tifa_bridge* tifa_bridge_create(const char* options_json) {
   tifa::bridge::BridgeOptions opts;

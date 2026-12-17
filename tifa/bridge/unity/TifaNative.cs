@@ -29,6 +29,9 @@ public static class TifaNative
     [DllImport(Lib, EntryPoint = "tifa_bridge_take_log")] static extern IntPtr TakeLog_(IntPtr h);
     [DllImport(Lib, EntryPoint = "tifa_bridge_save")] static extern void Save_(IntPtr h, byte[] why);
     [DllImport(Lib, EntryPoint = "tifa_bridge_destroy")] static extern void Destroy_(IntPtr h);
+    // Quest 29: the phrases and needs she knows, for the understanding server's lists.
+    [DllImport(Lib, EntryPoint = "tifa_phrases_json")] static extern IntPtr PhrasesJson_();
+    [DllImport(Lib, EntryPoint = "tifa_need_words_json")] static extern IntPtr NeedWordsJson_();
 
     static byte[] Utf8(string s) => Encoding.UTF8.GetBytes((s ?? "") + "\0");
 
@@ -68,4 +71,18 @@ public static class TifaNative
     public static void Save(IntPtr h, string why) => Save_(h, Utf8(why));
 
     public static void Destroy(IntPtr h) { if (h != IntPtr.Zero) Destroy_(h); }
+
+    /// Quest 29: the phrases she knows, a JSON array of strings ("[]" when the library is older or missing).
+    public static string PhrasesJson()
+    {
+        try { return FromUtf8(PhrasesJson_()); }
+        catch (Exception) { return "[]"; }
+    }
+
+    /// Quest 29: the needs she knows, by their words ("for washing hands"), a JSON array ("[]" when not there).
+    public static string NeedWordsJson()
+    {
+        try { return FromUtf8(NeedWordsJson_()); }
+        catch (Exception) { return "[]"; }
+    }
 }

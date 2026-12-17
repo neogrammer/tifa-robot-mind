@@ -102,6 +102,16 @@ TIFA_ADVISOR_API const char* tifa_advisor_take_log(tifa_advisor* h);
 // (a moment at most).
 TIFA_ADVISOR_API void tifa_advisor_destroy(tifa_advisor* h);
 
+// Quest 29, understanding (advisor/understand.h): the situation that asks a small model what one sentence means in
+// her words (a card: give it to tifa_advisor_ask on an advisor made with the understanding server's options, port
+// 8083), and the meaning read out of the card's answer: {"ok", "phrase", "need", "thing", "negated", "error"}.
+// phrases_json and needs_json: JSON arrays of strings (her phrases; tifa_need_words_json from the bridge).
+TIFA_ADVISOR_API const char* tifa_advisor_understand_context(const char* sentence, const char* phrases_json, const char* needs_json);
+TIFA_ADVISOR_API const char* tifa_advisor_parse_meaning(const char* answer, const char* phrases_json, const char* needs_json);
+// The options for the understanding server (understand_options), as JSON for tifa_advisor_create: host (NULL or
+// empty: 192.168.0.7) and port (0: 8083).
+TIFA_ADVISOR_API const char* tifa_advisor_understand_options(const char* host, int port);
+
 #ifdef __cplusplus
 }
 #endif
