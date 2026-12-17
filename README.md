@@ -20,7 +20,7 @@ The hackathon opened on **29 November 2026**. Everything up to **q44 (27 Novembe
 | Robots that ignore you or talk over you | Attention: her name opens an exchange, and nothing of her own starts until you say what you want |
 | Robots that only understand fixed commands | A small local model (Qwen2.5 3B on the Pi) turns a sentence into her own needs and words. A schema limits its answer to needs and phrases she already has, so it can point her at what she knows how to do but cannot invent a new one |
 | Robots that repeat the same mistake | Her trouble memory: failures become her own data, weigh on similar choices, fade with success, and her reflection lane thinks them over and picks a better first try |
-| AI that is confidently wrong | A person's "no" counts against her own guess first. She prefers names a person confirmed, says out loud when she is no longer sure, and only a person can settle a doubt a person raised |
+| AI that is confidently wrong | A person's "no" counts against her own guess first. She prefers names a person confirmed, writes in her journal (shown in the thought bubble over her head) when she is no longer sure, and only a person can settle a doubt a person raised |
 
 Measured results, the full list of changes and how to check every claim are in **[HACKATHON.md](HACKATHON.md)**. The git history has one commit for q44 (the starting point) and one commit per Quest 29 iteration, so `git diff q44 q45h` shows exactly what was built during the hackathon.
 

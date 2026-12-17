@@ -39,8 +39,8 @@ Seeded simulated lives in the text world, the same seeds for both versions, run 
 | Probe (simulated lives) | q44, before | q45h, after |
 | --- | --- | --- |
 | Route home cut, she can still climb (`homeprobe 1 16 4000 300 30 --stairs-work`): got back to her dock | 8 of 16 | 14 of 16 |
-| Same lives: said out loud she had no way home | 0 of 16 | 16 of 16 |
-| Stranded in the basement (`homeprobe 1 8`): ticks spent walking home in silence | 4,630 | 0 |
+| Same lives: wrote in her journal, shown in her thought bubble, that she had no way home | 0 of 16 | 16 of 16 |
+| Stranded in the basement (`homeprobe 1 8`): ticks spent walking home with no line about it in her journal | 4,630 | 0 |
 | Same lives: ticks awake after being stranded, average | 1,451 | 1,982 |
 | Walks that can never get closer (`paceprobe 1 8`): ticks wasted on them | 17,878 | 12,628 |
 | Same lives: ticks on her first hopeless walk, then her last (average) | 61, then 41 | 52, then 18 |
@@ -53,7 +53,7 @@ Seeded simulated lives in the text world, the same seeds for both versions, run 
 Caveats, stated plainly:
 
 * In the stranded basement probe her body cannot take her home by design, so both versions run flat; the difference is
-  that q45h says so at once and rests, instead of walking in silence.
+  that q45h notes it at once in her journal (shown in her thought bubble) and rests, instead of walking home with no word about it.
 * In the battery probe neither version ran flat, so the 9 trips turned down show caution, not saved lives.
 * In the control run with nothing broken (`--free`), both versions got home 16 of 16, but q45h said it had no way home
   in 2 lives before getting home anyway.
@@ -75,7 +75,8 @@ Caveats, stated plainly:
   understanding model's answer is limited by a schema to needs and phrases she already has. Hard rules filter every
   choice before it is scored.
 * **People outrank her guesses.** A person's no counts against her own guess first; only a person settles a doubt a
-  person raised; she says out loud when she is unsure.
+  person raised; when she is unsure, her journal says so ("I keep calling it a sink, but I am not sure of it now"), and the
+  journal shows in the thought bubble over her head.
 * **Private by design.** Everything runs on the headset and a Pi in the same house: her audio, pictures and
   memories never go to a third party. The only outside requests are Wikipedia page lookups while she sleeps, when
   Wi-Fi is there; she works fine without them.
