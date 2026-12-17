@@ -1568,6 +1568,18 @@ class Mind {
   int late_unplaced() const { return late_unplaced_; }          // of those, let go: she could not tell whose it was
   // q45c: no's for washing hands let go as a memory from before q45c was taken up (the building's old judge).
   int nos_let_go() const { return nos_let_go_; }
+  // q45f (the user, 15 December: "a no at a thing counts against that thing's name first, and against the kind's fact
+  // only when a person confirmed the name; she prefers a thing whose name is confirmed"). In his q45e run the two
+  // things she called sinks on the lobby floor were not sinks (a silver box, and nothing), named by their look and her
+  // own proof, and the two no's took down what she knew sinks are for. On: a no at a thing whose name no person gave or
+  // confirmed lets the name go and leaves the kind's word as it was; for a need, a thing whose name a person gave or
+  // confirmed comes first, then one whose name stands by her own proof, then one only read; the nearest within that.
+  void set_nos_name_first(bool on) { nos_name_first_ = on; }
+  bool nos_name_first_on() const { return nos_name_first_; }
+  int nos_at_names() const { return nos_at_names_; }       // no's that let a thing's name go and spared the kind's word
+  int picked_by_name() const { return picked_by_name_; }   // picks for a need that went past a nearer thing for a surer name
+  int names_let_go_at_take_up() const { return names_let_go_at_take_up_; }  // doubted, or let go if in doubt already
+  int uses_taken_up() const { return uses_taken_up_; }  // q45e: words for washing hands taken up again with a memory
   // Quest 29, the progress watcher (`set_progress_watch`, on): every walk she sets out on (to a thing, a person, a
   // spot, to fetch someone; not following or leading, whose own rules watch them, nor the stairs' and the dock's) is
   // watched. No closer by kProgressGain for kProgressTicks: she stops, says why as best she can tell (something keeps
@@ -2684,6 +2696,11 @@ class Mind {
   void settle_kind_push(EntityId thing, int did, bool firm, bool before);
   void let_name_go(EntityId thing, const std::string& why);  // a read name that did not hold: the thing is unnamed again, its picture studied once more
   bool name_stands(const EntityRecord& e) const { return e.called_confirmed || e.called_tried || e.called_from == kNamedTold; }
+  // q45f: a person's word that it is what she calls it: a name told, a read name a person confirmed, or a thanks for
+  // the thing when she called it so. Her own proof (a study, her eyes, a push that held) is not a person's word.
+  bool name_by_person(const EntityRecord& e) const {
+    return !e.called.empty() && (e.called_from == kNamedTold || (e.called_confirmed && e.called_by != kNoEntity) || e.thanked_as == e.called);
+  }
   bool name_is_advised(const EntityRecord& e) const { return e.called_from == kNamedAdvised || e.called_from == kNamedLike; }  // Quest 19: her advisor's word, or its look
   // Against a thing that hurt her where the pages say such things are safe,
   // a second study is not enough to make a name stand: a person's word is,
@@ -3069,6 +3086,9 @@ class Mind {
   void take_late_meaning(const Heard& late, const Observation& obs);
   int late_meanings_ = 0, late_needs_taken_ = 0, late_agreed_ = 0, late_own_words_ = 0, late_unplaced_ = 0;
   int nos_let_go_ = 0;
+  int uses_taken_up_ = 0;
+  bool nos_name_first_ = true;  // q45f
+  int nos_at_names_ = 0, picked_by_name_ = 0, names_let_go_at_take_up_ = 0;
   static constexpr Tick kLateMeaningTicks = 75;  // about 15 s on the headset: the body gives up on a meaning after 10
   static constexpr Tick kExchangeQuiet = 50;   // about 10 s on the headset with no word from them or her
   static constexpr Tick kExchangeUnseen = 15;

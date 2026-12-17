@@ -83,6 +83,8 @@ std::string need_words_of(const std::string& about);
 // the group's ways ("sit|seat" and "sitting on": 1; "wash|clean hand" and
 // "washing laundry": 0.5; and "drink" and "keeping food cold": 0).
 float need_fit(const std::string& about, const std::string& use);
+void set_need_words_strict(bool on);  // q45f: "handle" is not "hand" (on by default)
+bool need_words_strict_on();
 
 // A question about something she may not have in view (Tifa on the Quest 6,
 // the user's direction of 3 November: thinking about something far away):

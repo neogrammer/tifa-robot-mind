@@ -85,6 +85,7 @@ using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -193,6 +194,8 @@ public class TifaClient : MonoBehaviour
     public IReadOnlyList<string> Narration => narration;
     [Tooltip("Ticks per second sent to Tifa.")]
     public float tickRate = 5f;
+    [Tooltip("q45d (the user, 15 December: \"its very choppy\"): her look and her mind's step run off the headset's frame loop: the depth rays on Unity's job threads, her eyes' library and her mind on threads of their own, so that no frame waits for her. A tick then spans a few frames (her five ticks a second stay five). Untick for the old way, each tick whole in one frame.")]
+    public bool thinkOffFrame = true;
 
     [Header("Body")]
     public float speed = 1.0f;         // units per tick
@@ -239,9 +242,18 @@ public class TifaClient : MonoBehaviour
     [Header("Battery")]
     [Range(0, 100)] public float battery = 100f;
     public float drainIdle = 0.15f, drainMove = 0.25f, chargeRate = 4f;
-    [Tooltip("q45b (the user, 15 December: \"when she is charging, the speak button when held makes her charge really fast, like 20% every second\"): while she is on her dock, holding the talk button (TifaEars' Talk Button) charges her this many percent a second. 0: off. The microphone is heard while it is held, as always.")]
+    [Tooltip("q45b, q45d (the user, 15 December: \"the other trigger charges her faster when she is charging instead of speaking\"): while she charges on her dock, holding the talk button (TifaEars' Talk Button, the right trigger) charges her this many percent a second, and the microphone stays shut for that hold. Off her dock, or full, the button speaks as always. 0: off.")]
     public float fastChargePerSecond = 20f;
     public int fastCharges;  // read-only: charges sped up so far
+    [Tooltip("q45d (the user, 15 December: \"one trigger drains battery down to where she seeks a charger\"): while she is off her dock, holding this button (the left trigger; in the Editor as the rig maps it) drains her this many percent a second, down to Fast Drain To at the most. On her dock it does nothing. 0: off.")]
+    public float fastDrainPerSecond = 20f;
+    [Tooltip("q45d: where the fast drain stops: just under her tired point (15% in her reflexes, more when her dock is far), where she makes for her charger. It also stops as soon as she makes for her dock.")]
+    [Range(5f, 50f)] public float fastDrainTo = 14f;
+    public TifaVrRig.Button drainButton = TifaVrRig.Button.LeftTrigger;
+    public int fastDrains;  // read-only: fast drains so far
+    /// <summary>q45d: true while the talk button charges her (she is on her dock and not full): TifaEars keeps the
+    /// microphone shut for a hold that begins or goes on then.</summary>
+    public bool TalkButtonCharges => enabled && docked && battery < 100f && fastChargePerSecond > 0f;
 
     [Header("Controls")]
     public bool stopAsserted = false;  // the hardware stop: tick this in the Inspector
@@ -527,6 +539,20 @@ public class TifaClient : MonoBehaviour
     float accumulator;
     long tick;
     bool contact, docked, docking, collision, pushed, fell;
+    // q45d: a tick off the frame loop goes through stages, a stage a frame: her eyes look (Looking), then her mind
+    // takes the observation on a thread of its own (Thinking), then its answer is acted on.
+    enum TickStage { Idle, Looking, Thinking }
+    TickStage tickStage;
+    Task<string> thinking;
+    float mindMs;                         // the last step of her mind, by the clock (written on its thread)
+    readonly object mindLock = new object();  // one caller at a time into her mind (the library, or the bridge's line)
+    readonly System.Diagnostics.Stopwatch frameClock = new System.Diagnostics.Stopwatch();
+    int tickStartFrame;
+    // q45d: what her ticks cost, for the log once a minute: in the frames (each frame's share of a tick, and the most
+    // in one frame), on other threads (her eyes, her mind), and the frames a tick spans.
+    int costTicks, costFrames;
+    double costFrameMs, costEyesMs, costMindMs, costSpan;
+    float costMostFrame, costMostMind, costSince = -1f;
     /// q45c (the user, 15 December: "Fix the judge"): where the thing she last walked up to is (a thing, or a person),
     /// and how long ago, in seconds: TifaAskers judges what she shows by it. False when she has walked up to nothing.
     public bool LastApproach(out Vector3 at, out float ago)
@@ -723,8 +749,12 @@ public class TifaClient : MonoBehaviour
     // the Console and the journal file.
     void TakeBridgeLog()
     {
-        if (native == IntPtr.Zero) return;
-        string log = TifaNative.TakeLog(native);
+        string log;
+        lock (mindLock)
+        {
+            if (native == IntPtr.Zero) return;
+            log = TifaNative.TakeLog(native);
+        }
         if (string.IsNullOrEmpty(log)) return;
         foreach (var line in log.Split('\n'))
         {
@@ -735,16 +765,20 @@ public class TifaClient : MonoBehaviour
     }
 
     // One line to the mind, one back: the library in process, or the bridge
-    // program over TCP. Null when the mind is gone.
+    // program over TCP. Null when the mind is gone. (q45d: from her mind's own
+    // thread too, one caller at a time.)
     string Exchange(string line)
     {
-        if (inProcess)
+        lock (mindLock)
         {
-            if (native == IntPtr.Zero) return null;
-            return TifaNative.Exchange(native, line);
+            if (inProcess)
+            {
+                if (native == IntPtr.Zero) return null;
+                return TifaNative.Exchange(native, line);
+            }
+            writer.WriteLine(line);
+            return reader.ReadLine();
         }
-        writer.WriteLine(line);
-        return reader.ReadLine();
     }
 
     /// <summary>19 November: the file of a picture her eyes kept, by its handle (null: no eyes, or no handle).</summary>
@@ -760,7 +794,7 @@ public class TifaClient : MonoBehaviour
     {
         try
         {
-            if (inProcess) return native != IntPtr.Zero ? TifaNative.Console(native, words) : "(the mind is not running)";
+            if (inProcess) lock (mindLock) return native != IntPtr.Zero ? TifaNative.Console(native, words) : "(the mind is not running)";
             string reply = Exchange("{\"cmd\":\"console\",\"words\":\"" + words.Replace("\"", "") + "\"}");
             var r = JsonUtility.FromJson<ConsoleReply>(reply ?? "{}");
             return r != null && r.text != null ? r.text : "(no answer)";
@@ -773,7 +807,7 @@ public class TifaClient : MonoBehaviour
     {
         if (inProcess && native != IntPtr.Zero)
         {
-            TifaNative.Save(native, why);
+            lock (mindLock) { if (native != IntPtr.Zero) TifaNative.Save(native, why); }
             TakeBridgeLog();
         }
     }
@@ -786,14 +820,17 @@ public class TifaClient : MonoBehaviour
 
     void OnDestroy()
     {
-        if (native != IntPtr.Zero)
+        lock (mindLock)  // (q45d: a step of hers may be under way on its thread: it ends first)
         {
-            TifaNative.Destroy(native);  // saves, as when the world disconnects
-            native = IntPtr.Zero;
+            if (native != IntPtr.Zero)
+            {
+                TifaNative.Destroy(native);  // saves, as when the world disconnects
+                native = IntPtr.Zero;
+            }
+            reader?.Dispose();
+            writer?.Dispose();
+            client?.Close();
         }
-        reader?.Dispose();
-        writer?.Dispose();
-        client?.Close();
         journalFile?.Dispose();
         journalFile = null;
     }
@@ -802,9 +839,121 @@ public class TifaClient : MonoBehaviour
     {
         if (useHands) { HoldAtShutDoors(); CarryHeld(); }  // q37 (Quest 22)
         accumulator += Time.deltaTime;
-        if (accumulator < 1f / tickRate) return;
-        accumulator = 0f;
-        Step();
+        frameClock.Restart();
+        if (tickStage != TickStage.Idle && !longWaitSaid && Time.realtimeSinceStartup - stageSince > 3f)
+        {
+            longWaitSaid = true;  // (the old way would have frozen the headset here; now the world goes on and she waits)
+            Debug.LogWarning("Tifa: a tick of hers has waited more than 3 s for her " + (tickStage == TickStage.Looking ? "eyes" : "mind") + " (q45d): she does nothing until it is over");
+        }
+        if (tickStage == TickStage.Looking) GoOnLooking();
+        else if (tickStage == TickStage.Thinking)
+        {
+            if (!thinking.IsCompleted) return;
+            TakeThought();
+        }
+        else
+        {
+            if (accumulator < 1f / tickRate) return;
+            accumulator = 0f;
+            tickStartFrame = Time.frameCount;
+            if (thinkOffFrame) BeginTick();
+            else Step();
+        }
+        NoteFrameCost((float)frameClock.Elapsed.TotalMilliseconds);
+    }
+
+    // q45d: a tick off the frame loop, a stage a frame. First the checks and her eyes' look begun (the picture and the
+    // rays: TifaEyes.BeginLook); with no eyes, the observation and her mind at once.
+    float tickEyesMs, stageSince;
+    bool longWaitSaid;
+    void BeginTick()
+    {
+        stageSince = Time.realtimeSinceStartup;
+        longWaitSaid = false;
+        StepChecks();
+        tickEyesMs = 0f;
+        if (eyes != null && eyes.enabled && eyes.BeginLook(tick, 1f / tickRate))
+        {
+            tickStage = TickStage.Looking;
+            return;
+        }
+        Think(false);
+    }
+
+    // q45d: her eyes' look carried on (TifaEyes.LookDone); once it is over, the observation and her mind.
+    void GoOnLooking()
+    {
+        if (eyes == null)  // her eyes taken away in the middle of a look
+        {
+            Think(false);
+            return;
+        }
+        if (!eyes.LookDone(out bool seen)) return;
+        tickEyesMs = eyes.lookThreadMilliseconds;
+        Think(seen);
+    }
+
+    // q45d: the observation, in this frame, and her mind's step on a thread of its own.
+    void Think(bool throughEyes)
+    {
+        string line = StepObservation(throughEyes);
+        thinking = Task.Run(() =>
+        {
+            var c = System.Diagnostics.Stopwatch.StartNew();
+            try { return Exchange(line); }
+            finally { mindMs = (float)c.Elapsed.TotalMilliseconds; }
+        });
+        tickStage = TickStage.Thinking;
+    }
+
+    // q45d: her mind has answered: the answer acted on, in this frame.
+    void TakeThought()
+    {
+        string reply;
+        try { reply = thinking.Result; }
+        catch (AggregateException e)
+        {
+            thinking = null;
+            tickStage = TickStage.Idle;
+            Debug.LogError($"Tifa: bridge connection lost ({(e.InnerException ?? e).Message})");
+            enabled = false;
+            return;
+        }
+        thinking = null;
+        tickStage = TickStage.Idle;
+        StepReply(reply);
+        NoteTick(tickEyesMs, mindMs);
+    }
+
+    // q45d: what her ticks cost, in the log once a minute (TifaEyes logs its own look now and then).
+    void NoteFrameCost(float ms)
+    {
+        costFrameMs += ms;
+        costFrames++;
+        if (ms > costMostFrame) costMostFrame = ms;
+    }
+
+    void NoteTick(float eyesThreadMs, float mindStepMs)
+    {
+        costTicks++;
+        costEyesMs += eyesThreadMs;
+        costMindMs += mindStepMs;
+        if (mindStepMs > costMostMind) costMostMind = mindStepMs;
+        costSpan += Time.frameCount - tickStartFrame + 1;
+        float now = Time.realtimeSinceStartup;
+        if (costSince < 0f) costSince = now;
+        if (now - costSince < 60f || costTicks == 0) return;
+        var ci = CultureInfo.InvariantCulture;
+        if (thinkOffFrame)
+            Debug.Log(string.Format(ci, "Tifa: her last {0} ticks, off the frame loop (q45d): in the frames {1:F1} ms a tick, at most {2:F1} ms in one frame; on threads of their own her eyes {3:F1} ms and her mind {4:F1} ms a tick (her mind at most {5:F1}); a tick over {6:F1} frames",
+                costTicks, costFrameMs / costTicks, costMostFrame, costEyesMs / costTicks, costMindMs / costTicks, costMostMind, costSpan / costTicks));
+        else
+            Debug.Log(string.Format(ci, "Tifa: her last {0} ticks, each whole in one frame: {1:F1} ms a tick, at most {2:F1} ms in one frame; of it her mind {3:F1} ms (at most {4:F1})",
+                costTicks, costFrameMs / costTicks, costMostFrame, costMindMs / costTicks, costMostMind));
+        costTicks = costFrames = 0;
+        costFrameMs = costEyesMs = costMindMs = costSpan = 0.0;
+        costMostFrame = costMostMind = 0f;
+        costSince = now;
     }
 
     Vector2 Pos => new Vector2(transform.position.x, transform.position.z);
@@ -926,7 +1075,32 @@ public class TifaClient : MonoBehaviour
     public bool OnMyFloor(Transform t) => OnMyFloor(t.position);
     public bool OnMyFloor(Vector3 p) => storyHeight <= 0f || (p.y >= FeetY - 0.5f && p.y < FeetY + 3f);
 
+    // A whole tick in one frame: the way before q45d (Think Off Frame unticked).
     void Step()
+    {
+        StepChecks();
+        // What she sees: through the eyes when they are there (iteration 10), else the entity list.
+        bool throughEyes = eyes != null && eyes.enabled && eyes.See(tick, 1f / tickRate);
+        string line = StepObservation(throughEyes);
+        string reply;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            reply = Exchange(line);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"Tifa: bridge connection lost ({e.Message})");
+            enabled = false;
+            return;
+        }
+        mindMs = (float)clock.Elapsed.TotalMilliseconds;
+        StepReply(reply);
+        NoteTick(0f, mindMs);
+    }
+
+    // The start of every tick: pushed, stopped, fallen?
+    void StepChecks()
     {
         // Moved by something other than this script since the last tick?
         // (A NavMeshAgent moves the object between ticks, so allow its own travel.)
@@ -948,7 +1122,12 @@ public class TifaClient : MonoBehaviour
             StopAgent();
         }
         else lastSafe = transform.position;
+    }
 
+    // The observation for her mind, as its line (her eyes' look, when she has eyes, is over: throughEyes says whether
+    // they answered).
+    string StepObservation(bool throughEyes)
+    {
         var sb = new StringBuilder();
         var ci = CultureInfo.InvariantCulture;
         var me = Pos;
@@ -961,7 +1140,6 @@ public class TifaClient : MonoBehaviour
         if (homeRoute >= 0f) sb.Append(",\"home_route\":").Append(homeRoute.ToString("F2", ci));
 
         // What she sees: through the eyes when they are there (iteration 10), else the entity list.
-        bool throughEyes = eyes != null && eyes.enabled && eyes.See(tick, 1f / tickRate);
         if (eyes != null && !throughEyes && !eyesSaidGone)
         {
             eyesSaidGone = true;
@@ -1254,18 +1432,12 @@ public class TifaClient : MonoBehaviour
         collision = false;
         pushed = false;
         fell = false;
+        return sb.ToString();
+    }
 
-        string reply;
-        try
-        {
-            reply = Exchange(sb.ToString());
-        }
-        catch (Exception e)
-        {
-            Debug.LogError($"Tifa: bridge connection lost ({e.Message})");
-            enabled = false;
-            return;
-        }
+    // Her mind's answer acted on: what she says, looks at, asks and does (the end of every tick).
+    void StepReply(string reply)
+    {
         if (string.IsNullOrEmpty(reply)) return;
         if (inProcess) TakeBridgeLog();
         var intent = JsonUtility.FromJson<Intent>(reply);
@@ -2369,14 +2541,14 @@ public class TifaClient : MonoBehaviour
         if (docked)
         {
             float rate = chargeRate;
-            if (fastChargePerSecond > 0f && TalkHeld())  // q45b: the talk button held while she charges
+            if (fastChargePerSecond > 0f && battery < 100f && TalkHeld())  // q45b: the talk button held while she charges (q45d: instead of speaking)
             {
                 rate = Mathf.Max(rate, fastChargePerSecond / Mathf.Max(1f, tickRate));
                 if (!fastChargeSaid)
                 {
                     fastChargeSaid = true;
                     fastCharges++;
-                    Debug.Log("Tifa: fast charge: the talk button held on her dock (" + fastChargePerSecond.ToString("F0", CultureInfo.InvariantCulture) + "% a second), from " + battery.ToString("F0", CultureInfo.InvariantCulture) + "%");
+                    Debug.Log("Tifa: fast charge: the talk button held on her dock (" + fastChargePerSecond.ToString("F0", CultureInfo.InvariantCulture) + "% a second, the microphone shut), from " + battery.ToString("F0", CultureInfo.InvariantCulture) + "%");
                 }
             }
             else if (fastChargeSaid)
@@ -2389,8 +2561,46 @@ public class TifaClient : MonoBehaviour
         }
         else if (!hibernating)
         {
-            battery = Mathf.Max(0f, battery - drainIdle - (moved ? drainMove : 0f));
+            float drain = drainIdle + (moved ? drainMove : 0f);
+            // q45d: the left trigger held while she is off her dock drains her fast, down to where she seeks her charger
+            // (Fast Drain To); there, or once she makes for her dock, it does no more.
+            bool held = fastDrainPerSecond > 0f && DrainHeld();
+            if (held && lastAct != "go-to-dock" && battery > fastDrainTo)
+            {
+                drain = Mathf.Max(drain, Mathf.Min(battery - fastDrainTo, fastDrainPerSecond / Mathf.Max(1f, tickRate)));
+                if (!fastDrainSaid)
+                {
+                    fastDrainSaid = true;
+                    fastDrains++;
+                    Debug.Log("Tifa: fast drain: the " + drainButton + " held off her dock (" + fastDrainPerSecond.ToString("F0", CultureInfo.InvariantCulture) + "% a second, down to " + fastDrainTo.ToString("F0", CultureInfo.InvariantCulture) + "%), from " + battery.ToString("F0", CultureInfo.InvariantCulture) + "%");
+                }
+            }
+            else if (fastDrainSaid)
+            {
+                fastDrainSaid = false;
+                string why = !held ? "let go" : lastAct == "go-to-dock" ? "she makes for her dock" : "at its floor";
+                Debug.Log("Tifa: fast drain over at " + battery.ToString("F0", CultureInfo.InvariantCulture) + "% (" + why + ")");
+            }
+            battery = Mathf.Max(0f, battery - drain);
         }
+        else if (fastDrainSaid)
+        {
+            fastDrainSaid = false;
+            Debug.Log("Tifa: fast drain over at " + battery.ToString("F0", CultureInfo.InvariantCulture) + "% (she powered down)");
+        }
+        if (docked && fastDrainSaid)
+        {
+            fastDrainSaid = false;
+            Debug.Log("Tifa: fast drain over at " + battery.ToString("F0", CultureInfo.InvariantCulture) + "% (she is on her dock)");
+        }
+    }
+
+    // q45d: the drain button (the left trigger) held now. False with no rig in the scene.
+    bool fastDrainSaid;
+    bool DrainHeld()
+    {
+        if (talkRig == null) talkRig = FindFirstObjectByType<TifaVrRig>();
+        return talkRig != null && talkRig.Held(drainButton);
     }
 
     // q45b: the talk button (TifaEars' Talk Button) held now, on the headset's controller (in the Editor, as the rig

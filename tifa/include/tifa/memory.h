@@ -239,6 +239,9 @@ struct EntityRecord {
   int called_sites = 0;
   bool called_tried = false;
   bool called_confirmed = false;
+  // q45f (the user, 15 December: washing hands): someone thanked her for this thing for what they needed: a
+  // person's word that it is what she called it then (the kind kept here), as a name told or confirmed by a person is.
+  std::string thanked_as;
   // The picture her eyes kept of it at her first close look (its handle, and
   // when), and how often it has been sent to the reader. A thing with a
   // picture not yet studied is in the queue for her sleep, the newest first.

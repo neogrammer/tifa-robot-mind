@@ -18655,6 +18655,9 @@ TEST(a_no_at_the_thing_lets_a_name_only_read_go_or_counts_against_what_she_read_
   world.add(sim::make_radio(13.f, 8.f));
   world.add(sim::make_vase(3.f, 8.f));
   tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+#ifndef Q45E_MIND
+  mind.set_nos_name_first(false);  // q45f: the rule before it (a_no_at_a_thing_counts_against_its_name_first... is the new one)
+#endif
   run(world, mind, 3);
   const tifa::EntityId chair = entity_named(mind, world, "crate"), stool = entity_named(mind, world, "radio"), stool2 = entity_named(mind, world, "vase");
   CHECK(chair != tifa::kNoEntity && stool != tifa::kNoEntity && stool2 != tifa::kNoEntity);
@@ -22395,6 +22398,284 @@ TEST(a_memory_from_before_q45c_lets_go_of_its_nos_for_washing_hands) {
   CHECK_MSG(m4.restore(saved, err), err);
   CHECK(m4.nos_let_go() == 0 && m4.to_json()["nos"].size() == 2);
 }
+
+// q45e: the wrong no's for washing hands had also counted against what she read sinks are for, and that word was
+// dropped; a memory from before q45e takes it up again, once, and a memory saved since keeps what it holds.
+TEST(a_memory_from_before_q45e_goes_again_by_what_is_for_washing_hands) {
+  sim::Config cfg;
+  cfg.sight = true;
+  sim::World w = sim::building_floor(5, cfg);
+  tifa::Mind m(5, q29_mid(), tifa::Virtues::standard());
+  for (int t = 0; t < 300; ++t) w.apply(m.tick(w.observe()));
+  tifa::json::Value saved = m.to_json();
+  auto note = [](const char* kind, const char* value, bool dropped, int failed) {
+    return tifa::json::Value::object().set("kind", kind).set("key", "use").set("value", value).set("site", "thingpedia.example")
+        .set("text", "").set("when", 1).set("held", 0).set("failed", failed).set("dropped", dropped)
+        .set("tried_on", tifa::json::Value::array().push(14.0).push(30.0));
+  };
+  tifa::json::Value memory = saved["memory"];
+  tifa::json::Value notes = memory["kind_notes"];
+  const size_t had = notes.size();
+  notes.push(note("sink", "washing hands", true, 2));
+  notes.push(note("stool", "sitting on", true, 2));
+  memory.set("kind_notes", notes);
+  saved.set("memory", memory);
+  tifa::json::Value before = tifa::json::Value::object();  // as a memory saved before q45e: no "uses_judged"
+  for (const auto& kv : saved.fields())
+    if (kv.first != "uses_judged") before.set(kv.first, kv.second);
+  tifa::Mind m2(5, q29_mid(), tifa::Virtues::standard());
+  std::string err;
+  CHECK_MSG(m2.restore(before, err), err);
+  CHECK(m2.uses_taken_up() == 1);
+  const auto& kn = m2.memory().kind_notes;
+  CHECK(kn.size() == had + 2);
+  if (kn.size() == had + 2) {
+    CHECK(!kn[had].dropped && kn[had].failed == 0 && kn[had].tried_on.empty());            // the sink's word: back
+    CHECK(kn[had + 1].dropped && kn[had + 1].failed == 2 && kn[had + 1].tried_on.size() == 2);  // another need's: as it was
+  }
+  CHECK_MSG(m2.journal().tail(12).find("I go again by what I read is for washing hands (sinks)") != std::string::npos, m2.journal().tail(12));
+  // Taken up again, and a memory saved since q45e: nothing more.
+  tifa::Mind m3(5, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m3.restore(m2.to_json(), err), err);
+  CHECK(m3.uses_taken_up() == 0);
+  tifa::Mind m4(5, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m4.restore(saved, err), err);
+  CHECK(m4.uses_taken_up() == 0 && m4.memory().kind_notes[had].dropped);
+}
+
+#ifndef Q45E_MIND
+// q45f (the user, 15 December: "a no at a thing counts against that thing's name first, and against the kind's fact
+// only when a person confirmed the name; she prefers a thing whose name is confirmed"). His q45e run: the two things she
+// called sinks on the lobby floor were not sinks, and the no's at them took down what she knew sinks are for.
+TEST(a_no_at_a_thing_counts_against_its_name_first_and_against_the_kind_only_when_a_person_confirmed_the_name) {
+  auto setup = [](tifa::Mind& mind, sim::World& world, tifa::EntityId& stool, bool told) {
+    run(world, mind, 3);
+    stool = entity_named(mind, world, "radio");
+    if (stool == tifa::kNoEntity) return;
+    name_it(mind, stool, "stool", true);  // her own proof
+    if (told) {
+      auto& t = mind.memory().tag(stool);
+      t.called_from = tifa::kNamedTold;  // a person's word
+      t.called_by = entity_named(mind, world, "jo");
+    }
+    read_use(mind, "stool", "sitting on");
+  };
+  auto stool_note = [](const tifa::Mind& m) {
+    const tifa::KindNote* note = nullptr;
+    for (const auto& n : m.memory().kind_notes)
+      if (n.kind == "stool" && n.key == "use") note = &n;
+    return note;
+  };
+  // Her own proof only: the no puts the name in doubt, and what she knows stools are for stays as it was.
+  {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_radio(13.f, 8.f));
+    tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+    tifa::EntityId stool = tifa::kNoEntity;
+    setup(mind, world, stool, false);
+    CHECK(stool != tifa::kNoEntity);
+    if (stool == tifa::kNoEntity) return;
+    world.say("jo", "I need a seat");
+    run(world, mind, 30);
+    CHECK_MSG(said_count(mind, "\"Here is a stool.\"") == 1, mind.journal().tail(6));
+    world.say("jo", "no");
+    run(world, mind, 4);
+    CHECK_MSG(mind.journal().contains("no person ever told me the black stool is a stool: the no is about my name for it, not about what I know stools are for"),
+              mind.journal().tail(6));
+    CHECK(mind.memory().tag(stool).doubted && mind.nos_at_names() == 1);
+    const tifa::KindNote* note = stool_note(mind);
+    CHECK(note && note->failed == 0 && !note->dropped && note->tried_on.empty());
+  }
+  // A name a person gave: the no counts against what she knows stools are for, as before.
+  {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_radio(13.f, 8.f));
+    tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+    tifa::EntityId stool = tifa::kNoEntity;
+    setup(mind, world, stool, true);
+    if (stool == tifa::kNoEntity) return;
+    world.say("jo", "I need a seat");
+    run(world, mind, 30);
+    world.say("jo", "no");
+    run(world, mind, 4);
+    const tifa::KindNote* note = stool_note(mind);
+    CHECK_MSG(note && note->failed == 1 && mind.nos_at_names() == 0 && !mind.memory().tag(stool).doubted, mind.journal().tail(6));
+  }
+  // A thanks is a person's word: saved with the thing, and a later no counts against the kind.
+  {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_radio(13.f, 8.f));
+    tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+    tifa::EntityId stool = tifa::kNoEntity;
+    setup(mind, world, stool, false);
+    if (stool == tifa::kNoEntity) return;
+    world.say("jo", "I need a seat");
+    run(world, mind, 30);
+    world.say("jo", "thanks");
+    run(world, mind, 4);
+    CHECK_MSG(mind.memory().tag(stool).thanked_as == "stool", mind.journal().tail(6));
+    tifa::Mind back(62, mid(0.4f), tifa::Virtues::standard());
+    std::string err;
+    CHECK_MSG(back.restore(mind.to_json(), err), err);
+    CHECK(back.memory().tag(stool).thanked_as == "stool");
+  }
+  // Off: the q45e rule (the no counts against the kind's word).
+  {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_radio(13.f, 8.f));
+    tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+    mind.set_nos_name_first(false);
+    tifa::EntityId stool = tifa::kNoEntity;
+    setup(mind, world, stool, false);
+    if (stool == tifa::kNoEntity) return;
+    world.say("jo", "I need a seat");
+    run(world, mind, 30);
+    world.say("jo", "no");
+    run(world, mind, 4);
+    const tifa::KindNote* note = stool_note(mind);
+    CHECK(note && note->failed == 1 && mind.nos_at_names() == 0);
+  }
+}
+
+TEST(for_a_need_she_goes_by_a_thing_whose_name_a_person_gave_before_a_nearer_one_she_only_read) {
+  auto live = [](bool on) {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_crate(10.f, 4.f));
+    world.add(sim::make_radio(13.f, 8.f));
+    auto mind = std::make_unique<tifa::Mind>(62, mid(0.4f), tifa::Virtues::standard());
+    mind->set_nos_name_first(on);
+    run(world, *mind, 3);
+    const tifa::EntityId near = entity_named(*mind, world, "crate"), far = entity_named(*mind, world, "radio");
+    if (near == tifa::kNoEntity || far == tifa::kNoEntity) return std::make_pair(std::move(mind), std::make_pair(near, far));
+    name_it(*mind, near, "stool");  // only read
+    name_it(*mind, far, "stool");
+    auto& t = mind->memory().tag(far);
+    t.called_from = tifa::kNamedTold;
+    t.called_by = entity_named(*mind, world, "jo");
+    read_use(*mind, "stool", "sitting on");
+    world.say("jo", "I need a seat");
+    run(world, *mind, 3);
+    return std::make_pair(std::move(mind), std::make_pair(near, far));
+  };
+  auto on = live(true);
+  CHECK(on.second.first != tifa::kNoEntity && on.second.second != tifa::kNoEntity);
+  if (on.second.first == tifa::kNoEntity) return;
+  CHECK_MSG(on.first->leading_to() == on.second.second && on.first->picked_by_name() == 1, on.first->journal().tail(6));
+  CHECK(on.first->journal().contains("I go by the black stool: someone told me what it is; nearer things I only took for that by their look, or am in doubt of"));
+  auto off = live(false);  // the nearest alone: the crate (so it is the nearer)
+  CHECK_MSG(off.first->leading_to() == off.second.first && off.first->picked_by_name() == 0, off.first->journal().tail(6));
+  // A name in doubt on her floor (floors are said from 1: her record on floor 1 is "floor 2"; his q45e run: the silver box, doubted after a no and made a sink again by a study),
+  // and one not in doubt on the floor above that only her own proof stands by: she tells them where that one is.
+  auto doubted = [](bool on) {
+    sim::World world = follow_room(62, false);
+    world.add(sim::make_crate(10.f, 4.f));
+    world.add(sim::make_radio(13.f, 8.f));
+    auto mind = std::make_unique<tifa::Mind>(62, mid(0.4f), tifa::Virtues::standard());
+    mind->set_nos_name_first(on);
+    run(world, *mind, 3);
+    const tifa::EntityId here = entity_named(*mind, world, "crate"), seen = entity_named(*mind, world, "radio");
+    if (here == tifa::kNoEntity || seen == tifa::kNoEntity) return std::unique_ptr<tifa::Mind>();
+    name_it(*mind, here, "stool", true);
+    mind->memory().tag(here).doubted = true;
+    // A stool she knows on floor 1, out of her sight here: a record of its own, made from the radio's.
+    tifa::EntityRecord r = mind->memory().tag(seen);
+    r.id = static_cast<tifa::EntityId>(mind->memory().entities.size());
+    r.lx += tifa::kFloorShift;
+    mind->memory().entities.push_back(r);
+    name_it(*mind, r.id, "stool", true);
+    read_use(*mind, "stool", "sitting on");
+    world.say("jo", "I need a seat");
+    run(world, *mind, 6);
+    return mind;
+  };
+  auto d_on = doubted(true), d_off = doubted(false);
+  CHECK(d_on && d_off);
+  if (!d_on || !d_off) return;
+  CHECK_MSG(said_count(*d_on, "\"The nearest stool I know of is on floor 2, the floor above.\"") == 1 && d_on->leading_to() == tifa::kNoEntity && d_on->picked_by_name() == 1,
+            d_on->journal().tail(6));
+  CHECK(d_on->journal().contains("I have made sure what it is; nearer things I only took for that by their look, or am in doubt of"));
+  CHECK_MSG(said_count(*d_off, "\"The nearest stool I know of is on floor 2, the floor above.\"") == 0 && d_off->leading_to() != tifa::kNoEntity, d_off->journal().tail(6));  // q45e: the doubted one, near
+}
+
+TEST(handle_is_not_hand_a_door_is_no_fit_for_washing_hands) {
+  // His q45e run: thingpedia's "closing a doorway; opened by its handle" made a door half a fit for washing hands, and
+  // she showed Pat "the first silver door".
+  CHECK(tifa::need_fit("wash|clean hand", "closing a doorway; opened by its handle") == 0.f);
+  CHECK(tifa::need_fit("wash|clean hand", "washing hands") == 1.f);
+  CHECK(tifa::need_fit("wash|clean hand", "washing clothes") == 0.5f);  // still a half fit, as before
+  CHECK(tifa::need_fit("sit|seat", "a situation") == 0.f && tifa::need_fit("sit|seat", "sitting on") == 1.f);
+  CHECK(tifa::need_fit("writ|work", "writing at") == 1.f && tifa::need_fit("stor|keep|hold thing", "storing things") == 1.f);
+  tifa::set_need_words_strict(false);
+  CHECK(tifa::need_fit("wash|clean hand", "closing a doorway; opened by its handle") == 0.5f);
+  tifa::set_need_words_strict(true);
+  sim::World world = follow_room(62, false);
+  world.add(sim::make_radio(13.f, 8.f));
+  tifa::Mind mind(62, mid(0.4f), tifa::Virtues::standard());
+  run(world, mind, 3);
+  const tifa::EntityId door = entity_named(mind, world, "radio");
+  CHECK(door != tifa::kNoEntity);
+  if (door == tifa::kNoEntity) return;
+  name_it(mind, door, "door", true);
+  read_use(mind, "door", "closing a doorway; opened by its handle");
+  world.say("jo", "where can I wash my hands");
+  run(world, mind, 3);
+  CHECK_MSG(said_count(mind, "\"I do not know of anything for that yet.\"") == 1 && mind.leading_to() != door, mind.journal().tail(6));
+}
+
+TEST(a_memory_from_before_q45f_takes_the_sink_word_up_once_more_and_doubts_the_names_the_nos_were_about) {
+  sim::Config cfg;
+  cfg.sight = true;
+  sim::World w = sim::building_floor(5, cfg);
+  tifa::Mind m(5, q29_mid(), tifa::Virtues::standard());
+  for (int t = 0; t < 300; ++t) w.apply(m.tick(w.observe()));
+  // Two things she has seen: one called a sink by her own proof (as the silver box), one a sink a person named.
+  tifa::EntityId box = tifa::kNoEntity, told = tifa::kNoEntity;
+  for (const auto& e : m.memory().entities)
+    if (!e.person && e.seen > 0 && e.id != m.memory().dock) {
+      if (box == tifa::kNoEntity) box = e.id;
+      else if (told == tifa::kNoEntity) told = e.id;
+    }
+  CHECK(box != tifa::kNoEntity && told != tifa::kNoEntity);
+  if (told == tifa::kNoEntity) return;
+  auto& b = m.memory().tag(box);
+  b.called = "sink";
+  b.called_from = tifa::kNamedRead;
+  b.called_confirmed = true;  // her eyes agreed: her own proof
+  auto& t = m.memory().tag(told);
+  t.called = "sink";
+  t.called_from = tifa::kNamedTold;
+  tifa::json::Value saved = m.to_json();
+  tifa::json::Value memory = saved["memory"];
+  tifa::json::Value notes = memory["kind_notes"];
+  const size_t had = notes.size();
+  notes.push(tifa::json::Value::object().set("kind", "sink").set("key", "use").set("value", "washing hands").set("site", "thingpedia.example")
+                 .set("text", "").set("when", 1).set("held", 0).set("failed", 2).set("dropped", true)
+                 .set("tried_on", tifa::json::Value::array().push(static_cast<double>(box)).push(static_cast<double>(told))));
+  memory.set("kind_notes", notes);
+  saved.set("memory", memory);
+  tifa::json::Value before = tifa::json::Value::object();  // as saved by q45e: "uses_judged", no "uses_judged_by_name"
+  for (const auto& kv : saved.fields())
+    if (kv.first != "uses_judged_by_name") before.set(kv.first, kv.second);
+  tifa::Mind m2(5, q29_mid(), tifa::Virtues::standard());
+  std::string err;
+  CHECK_MSG(m2.restore(before, err), err);
+  CHECK(m2.uses_taken_up() == 1 && m2.names_let_go_at_take_up() == 1);
+  const auto& kn = m2.memory().kind_notes;
+  CHECK(kn.size() == had + 1 && !kn[had].dropped && kn[had].failed == 0);
+  CHECK(m2.memory().tag(box).doubted && m2.memory().tag(box).called == "sink");
+  CHECK(!m2.memory().tag(told).doubted);
+  CHECK_MSG(m2.journal().contains("someone did not want"), m2.journal().tail(8));
+  // Once only.
+  tifa::Mind m3(5, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m3.restore(m2.to_json(), err), err);
+  CHECK(m3.uses_taken_up() == 0 && m3.names_let_go_at_take_up() == 0);
+  // Off: q45e's way (the word only once, from before q45e).
+  tifa::Mind m4(5, q29_mid(), tifa::Virtues::standard());
+  m4.set_nos_name_first(false);
+  CHECK_MSG(m4.restore(before, err), err);
+  CHECK(m4.uses_taken_up() == 0);
+}
+#endif
 
 // A room that cost her weighs on going into it, not on walks within the room she is in (15 December): the soak's
 // drop world (one room: the stove at (5, 5), a drop between it and her dock in the far corner), threat 0.9, seed 2.

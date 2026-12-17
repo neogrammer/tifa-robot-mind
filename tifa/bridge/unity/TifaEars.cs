@@ -136,6 +136,11 @@ public class TifaEars : MonoBehaviour
     // Hold to speak (Quest 15).
     TifaVrRig rig;
     bool lookedForRig, talkHeld, saidOpenUntilControllers, saidHoldToSpeak;
+    // q45d: the talk button charges her on her dock instead: the client that says so, and whether this hold is one.
+    TifaClient charger;
+    bool lookedForCharger, chargeHold;
+    [Tooltip("q45d: holds of the talk button that charged her on her dock instead of opening the microphone.")]
+    public int chargeHolds;
     float heardUntil = -1f;     // real time: the microphone is heard until then (the button, and the tail after it)
     float loudest;              // the loudest sample since the last look, 0 to 1
     float lookedAt;             // when that was (real time)
@@ -464,6 +469,25 @@ public class TifaEars : MonoBehaviour
         }
         byButton = true;
         bool held = rig.Held(talkButton);
+        // q45d (the user, 15 December: "the other trigger charges her faster when she is charging instead of speaking"):
+        // a hold of the talk button that begins or goes on while she charges on her dock charges her (TifaClient's Fast
+        // Charge Per Second): the microphone stays shut until the button is let go.
+        if (held)
+        {
+            if (!lookedForCharger)
+            {
+                charger = GetComponent<TifaClient>();
+                lookedForCharger = true;
+            }
+            if (!chargeHold && charger != null && charger.TalkButtonCharges)
+            {
+                chargeHold = true;
+                chargeHolds++;
+                if (chargeHolds == 1) Debug.Log("Tifa ears: the talk button is held while she charges on her dock: it charges her, and the microphone stays shut until it is let go");
+            }
+        }
+        else chargeHold = false;
+        if (chargeHold) held = false;
         float now = Time.realtimeSinceStartup;
         if (held)
         {

@@ -49,10 +49,17 @@ using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading.Tasks;
 using Unity.Collections;
 using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Networking;
+// q45d: what a depth ray hit, told apart without its Collider object (which only the main thread may ask for).
+#if UNITY_6000_3_OR_NEWER
+using HitId = UnityEngine.EntityId;
+#else
+using HitId = System.Int32;
+#endif
 
 public class TifaEyes : MonoBehaviour
 {
@@ -130,6 +137,24 @@ public class TifaEyes : MonoBehaviour
     public float renderMilliseconds, raysMilliseconds;
     public int sightingsSeen;
     public long framesSent;
+    [Tooltip("q45d: the last look's cost in the headset's frames (the render and read back, the rays sent and read, the answer taken) and on the eyes' own thread, in ms, and how many frames it spanned.")]
+    public float lookFrameMilliseconds, lookThreadMilliseconds;
+    public int lookFrames;
+
+    // q45d: her look in stages (TifaClient's Think Off Frame), so that no frame of the headset is held while she looks:
+    // the rays on Unity's job threads, the eyes' library on a thread of its own, one stage a frame.
+    readonly object eyesLock = new object();  // one caller at a time into the eyes' library or their program
+    int lookStage;                            // 0: no look under way; 1: the rays are out; 2: the eyes are looking
+    string lookHeader;
+    System.Diagnostics.Stopwatch lookClock;
+    int lookStartFrame;
+    float lookMainMs, visionMs;
+    NativeArray<RaycastCommand> rayCommands;
+    NativeArray<RaycastHit> rayHits;
+    JobHandle raysDone;
+    bool raysOut;
+    Task<string> vision;
+    readonly Dictionary<HitId, short> heatOfHit = new Dictionary<HitId, short>();  // a look's heat by what was hit; -1: gone
 
     TcpClient client;
     NetworkStream stream;
@@ -233,16 +258,27 @@ public class TifaEyes : MonoBehaviour
     // now, as her memory is (an app put away may be closed without a word).
     void OnApplicationPause(bool paused)
     {
-        if (paused && native != IntPtr.Zero) TifaEyesNative.Command(native, "{\"cmd\":\"save\"}");
+        if (!paused) return;
+        lock (eyesLock)  // (q45d: after a look the eyes' thread may be in)
+        {
+            if (native != IntPtr.Zero) TifaEyesNative.Command(native, "{\"cmd\":\"save\"}");
+        }
     }
 
     void OnDestroy()
     {
-        TifaEyesNative.Destroy(native);  // saves the faces she learned
-        native = IntPtr.Zero;
-        reader?.Dispose();
-        stream?.Dispose();
-        client?.Close();
+        DropRays();
+        lock (eyesLock)
+        {
+            TifaEyesNative.Destroy(native);  // saves the faces she learned
+            native = IntPtr.Zero;
+            reader?.Dispose();
+            stream?.Dispose();
+            client?.Close();
+            reader = null;
+            stream = null;
+            client = null;
+        }
         if (target != null) target.Release();
     }
 
@@ -420,29 +456,110 @@ public class TifaEyes : MonoBehaviour
 
     // Turn the head toward the look point, render, send, read the answer and
     // add the hints. False when the eyes are not there (use the entity list).
+    // (q45d: the way before, the whole look in one frame, for TifaClient with
+    // Think Off Frame unticked; BeginLook and LookDone spread it over frames.)
     public bool See(long tick, float tickSeconds)
     {
-        if (!connected) return false;
+        if (!BeginLook(tick, tickSeconds)) return false;
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        ReadRays();  // (its Complete() waits for the job threads here)
+        float read = (float)clock.Elapsed.TotalMilliseconds;
+        raysMilliseconds += read;
+        lookMainMs += read;
+        string line = null;
+        Exception error = null;
+        try { line = Vision(lookHeader); }
+        catch (Exception e) { error = e; }
+        lookStage = 0;
+        return TakeAnswer(line, error, true);
+    }
+
+    /// <summary>q45d: a look begun, in this frame: the head turned toward the look point, the picture rendered and read
+    /// back, and the depth and heat rays sent to Unity's job threads. LookDone carries it on in the frames after. False
+    /// when the eyes are not there (the client sends the TifaEntity list) or a look is under way.</summary>
+    public bool BeginLook(long tick, float tickSeconds)
+    {
+        if (!connected || lookStage != 0) return false;
+        lookClock = System.Diagnostics.Stopwatch.StartNew();
+        lookStartFrame = Time.frameCount;
         TurnHead();
         RenderColor();
-        renderMilliseconds = (float)clock.Elapsed.TotalMilliseconds;
-        CastDepthAndHeat(depth, heat);
-        raysMilliseconds = (float)clock.Elapsed.TotalMilliseconds - renderMilliseconds;
+        renderMilliseconds = (float)lookClock.Elapsed.TotalMilliseconds;
+        lookHeader = Header(tick, tickSeconds);
+        float before = (float)lookClock.Elapsed.TotalMilliseconds;
+        SendRays();
+        raysMilliseconds = (float)lookClock.Elapsed.TotalMilliseconds - before;
+        lookMainMs = (float)lookClock.Elapsed.TotalMilliseconds;
+        visionMs = 0f;
+        lookStage = 1;
+        return true;
+    }
+
+    /// <summary>q45d: the look carried on, a stage a frame: once the rays' jobs are done, their depth and heat are read
+    /// and the eyes' library looks at the frame on a thread of its own; once it has answered, the answer is taken, with
+    /// the hints. True when the look is over; seen says whether the eyes answered (when not, the client sends the
+    /// TifaEntity list, as for See's false).</summary>
+    public bool LookDone(out bool seen)
+    {
+        seen = false;
+        if (lookStage == 1)
+        {
+            if (!raysDone.IsCompleted) return false;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ReadRays();
+            float read = (float)clock.Elapsed.TotalMilliseconds;
+            raysMilliseconds += read;
+            lookMainMs += read;
+            string header = lookHeader;
+            vision = Task.Run(() =>
+            {
+                var c = System.Diagnostics.Stopwatch.StartNew();
+                try { return Vision(header); }
+                finally { visionMs = (float)c.Elapsed.TotalMilliseconds; }
+            });
+            lookStage = 2;
+            return false;
+        }
+        if (lookStage == 2)
+        {
+            if (!vision.IsCompleted) return false;
+            string line = null;
+            Exception error = null;
+            try { line = vision.Result; }
+            catch (AggregateException e) { error = e.InnerException ?? e; }
+            vision = null;
+            lookStage = 0;
+            seen = TakeAnswer(line, error, false);
+            return true;
+        }
+        return true;
+    }
+
+    /// <summary>q45d: a look is under way (begun, not over).</summary>
+    public bool Looking => lookStage != 0;
+
+    // q45d: the eyes' library (or their program) looks at the frame: on the eyes' own thread, or in the frame (See).
+    // The picture, the depth and the heat are not touched in the frames until the look is over.
+    string Vision(string header)
+    {
+        lock (eyesLock)
+        {
+            if (native != IntPtr.Zero) return TifaEyesNative.See(native, header, color, color.Length, depth, depth.Length, heat, heat.Length);
+            if (stream == null) throw new IOException("the eyes are closed");
+            SendFrame(header);
+            string line = reader.ReadLine();
+            if (line == null) throw new IOException("the eyes hung up");
+            return line;
+        }
+    }
+
+    // The eyes' answer taken, with the hints: the end of a look, in the frame. False when the eyes did not answer.
+    bool TakeAnswer(string line, Exception error, bool inOneFrame)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            string header = Header(tick, tickSeconds);
-            string line;
-            if (native != IntPtr.Zero)
-            {
-                line = TifaEyesNative.See(native, header, color, color.Length, depth, depth.Length, heat, heat.Length);
-            }
-            else
-            {
-                SendFrame(header);
-                line = reader.ReadLine();
-                if (line == null) throw new IOException("the eyes hung up");
-            }
+            if (error != null) throw error;
             var reply = JsonUtility.FromJson<Reply>(line);
             // An answer of {"error": ...} has no sightings, but JsonUtility gives
             // a missing list as an empty one: the error is what says so.
@@ -474,11 +591,20 @@ public class TifaEyes : MonoBehaviour
         }
         AddHints();
         if (TifaStates.Instance != null) SeeStates();  // q37 (Quest 22): doors and switches, and the dark
-        lookMilliseconds = (float)clock.Elapsed.TotalMilliseconds;
+        lookMainMs += (float)clock.Elapsed.TotalMilliseconds;
+        lookMilliseconds = (float)lookClock.Elapsed.TotalMilliseconds;
+        lookFrameMilliseconds = lookMainMs;
+        lookThreadMilliseconds = inOneFrame ? 0f : visionMs;
+        lookFrames = Time.frameCount - lookStartFrame + 1;
         // What the eyes cost, in the log now and then (the first frames, then
         // once a minute at five ticks a second), and whether the camera drew.
         if (framesSent <= 3 || framesSent % 300 == 0)
-            Debug.Log($"Tifa eyes: frame {framesSent}: {sightingsSeen} sightings, {cornersSeen} corners, {doorwaysSeen} doorways, {wallsSeen} walls; the eyes {eyesMilliseconds:F1} ms, the whole look {lookMilliseconds:F1} ms (the render and its read back {renderMilliseconds:F1}, the rays {raysMilliseconds:F1}); brightness {Brightness():F0} of 255");
+        {
+            if (inOneFrame)
+                Debug.Log($"Tifa eyes: frame {framesSent}: {sightingsSeen} sightings, {cornersSeen} corners, {doorwaysSeen} doorways, {wallsSeen} walls; the eyes {eyesMilliseconds:F1} ms, the whole look {lookMilliseconds:F1} ms (the render and its read back {renderMilliseconds:F1}, the rays {raysMilliseconds:F1}); brightness {Brightness():F0} of 255");
+            else
+                Debug.Log($"Tifa eyes: frame {framesSent}: {sightingsSeen} sightings, {cornersSeen} corners, {doorwaysSeen} doorways, {wallsSeen} walls; the eyes {eyesMilliseconds:F1} ms on their own thread ({visionMs:F1} by the clock); in the frames {lookFrameMilliseconds:F1} ms (the render and its read back {renderMilliseconds:F1}, the rays sent and read {raysMilliseconds:F1}); the look over {lookFrames} frames, {lookMilliseconds:F1} ms; brightness {Brightness():F0} of 255");
+        }
         return true;
     }
 
@@ -645,53 +771,124 @@ public class TifaEyes : MonoBehaviour
         raw.CopyTo(color);
     }
 
-    void CastDepthAndHeat(float[] depth, byte[] heat)
+    // q45d: the depth and heat rays, one for each pixel of the depth picture
+    // (19,200), aimed and cast on Unity's job threads; ReadRays takes what they
+    // hit, in a later frame (or at once, in See). Aimed as before: row 0 is the
+    // top of the picture.
+    struct AimRays : IJobParallelFor
     {
-        int n = depthWidth * depthHeight;
-        var commands = new NativeArray<RaycastCommand>(n, Allocator.TempJob);
-        var hits = new NativeArray<RaycastHit>(n, Allocator.TempJob);
-        var origin = eye.transform.position;
-        float fl = 0.5f * depthWidth / Mathf.Tan(0.5f * horizontalFov * Mathf.Deg2Rad);
-        var f = eye.transform.forward;
-        var r = eye.transform.right;
-        var u = eye.transform.up;
-        for (int j = 0; j < depthHeight; j++)
-            for (int i = 0; i < depthWidth; i++)
-            {
-                // Row 0 is the top of the picture.
-                var dir = (f + r * ((i + 0.5f - 0.5f * depthWidth) / fl) - u * ((j + 0.5f - 0.5f * depthHeight) / fl)).normalized;
+        [WriteOnly] public NativeArray<RaycastCommand> commands;
+        public Vector3 origin, f, r, u;
+        public float fl, maxRange;
+        public int width, height, layers;
 #if UNITY_2022_2_OR_NEWER
-                commands[j * depthWidth + i] = new RaycastCommand(origin, dir, new QueryParameters(depthLayers, false, QueryTriggerInteraction.Ignore, false), maxRange);
-#else
-                commands[j * depthWidth + i] = new RaycastCommand(origin, dir, maxRange, depthLayers, 1);
+        public PhysicsScene scene;
 #endif
-            }
-        RaycastCommand.ScheduleBatch(commands, hits, 256).Complete();
-        // The heat of what a ray hit is found once a tick for each collider,
-        // not once a ray (19,200 rays, a handful of colliders): the same heat
-        // for less of the headset's time.
-        heatOfCollider.Clear();
+        public void Execute(int k)
+        {
+            int j = k / width, i = k - j * width;
+            var dir = (f + r * ((i + 0.5f - 0.5f * width) / fl) - u * ((j + 0.5f - 0.5f * height) / fl)).normalized;
+#if UNITY_2022_2_OR_NEWER
+            commands[k] = new RaycastCommand(scene, origin, dir, new QueryParameters(layers, false, QueryTriggerInteraction.Ignore, false), maxRange);
+#else
+            commands[k] = new RaycastCommand(origin, dir, maxRange, layers, 1);
+#endif
+        }
+    }
+
+    void SendRays()
+    {
+        DropRays();
+        int n = depthWidth * depthHeight;
+        rayCommands = new NativeArray<RaycastCommand>(n, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+        rayHits = new NativeArray<RaycastHit>(n, Allocator.TempJob);
+        var aim = new AimRays
+        {
+            commands = rayCommands,
+            origin = eye.transform.position,
+            f = eye.transform.forward,
+            r = eye.transform.right,
+            u = eye.transform.up,
+            fl = 0.5f * depthWidth / Mathf.Tan(0.5f * horizontalFov * Mathf.Deg2Rad),
+            maxRange = maxRange,
+            width = depthWidth,
+            height = depthHeight,
+            layers = depthLayers,
+#if UNITY_2022_2_OR_NEWER
+            scene = Physics.defaultPhysicsScene,
+#endif
+        };
+        var aimed = aim.Schedule(n, 512);
+        raysDone = RaycastCommand.ScheduleBatch(rayCommands, rayHits, 256, aimed);
+        raysOut = true;
+        JobHandle.ScheduleBatchedJobs();
+    }
+
+    // What the rays hit, into the depth and heat pictures (in the frame: a
+    // Collider may be asked for on the main thread only). The heat of what a
+    // ray hit is found once a look for each collider, not once a ray (19,200
+    // rays, a handful of colliders): the same heat for less of the headset's
+    // time. (q45d: a hit told apart by its id; its Collider asked for once.)
+    void ReadRays()
+    {
+        if (!raysOut) return;
+        raysDone.Complete();
+        raysOut = false;
+        int n = depthWidth * depthHeight;
+        heatOfHit.Clear();
         byte room = (byte)Mathf.RoundToInt(roomTemperature * 255f);
+        HitId last = default(HitId);
+        short lastHeat = -1;
+        bool haveLast = false;
         for (int k = 0; k < n; k++)
         {
-            var h = hits[k];
-            var c = h.collider;
-            if (c == null) { depth[k] = 0f; heat[k] = room; continue; }
-            depth[k] = h.distance;
-            if (!heatOfCollider.TryGetValue(c, out byte b))
+            var h = rayHits[k];
+            HitId id = IdOf(h);
+            if (id == default(HitId)) { depth[k] = 0f; heat[k] = room; continue; }
+            if (!haveLast || id != last)
             {
-                float temperature = roomTemperature;
-                var e = c.GetComponentInParent<TifaEntity>();
-                if (e != null) foreach (var q in e.closeUpNumbers) if (q.key == "temperature") temperature = q.value;
-                b = (byte)Mathf.RoundToInt(Mathf.Clamp01(temperature) * 255f);
-                heatOfCollider[c] = b;
+                if (!heatOfHit.TryGetValue(id, out lastHeat))
+                {
+                    lastHeat = HeatOf(h.collider);
+                    heatOfHit[id] = lastHeat;
+                }
+                last = id;
+                haveLast = true;
             }
-            heat[k] = b;
+            if (lastHeat < 0) { depth[k] = 0f; heat[k] = room; continue; }  // its collider is gone: as if nothing was hit
+            depth[k] = h.distance;
+            heat[k] = (byte)lastHeat;
         }
-        commands.Dispose();
-        hits.Dispose();
+        rayCommands.Dispose();
+        rayHits.Dispose();
     }
-    readonly Dictionary<Collider, byte> heatOfCollider = new Dictionary<Collider, byte>();
+
+    // A collider's heat, as the depth picture's heat has it: the temperature its thing feels of close up, else the room's.
+    // -1 when the collider is gone.
+    short HeatOf(Collider c)
+    {
+        if (c == null) return -1;
+        float temperature = roomTemperature;
+        var e = c.GetComponentInParent<TifaEntity>();
+        if (e != null) foreach (var q in e.closeUpNumbers) if (q.key == "temperature") temperature = q.value;
+        return (short)Mathf.RoundToInt(Mathf.Clamp01(temperature) * 255f);
+    }
+
+#if UNITY_6000_3_OR_NEWER
+    static HitId IdOf(RaycastHit h) => h.colliderEntityId;
+#else
+    static HitId IdOf(RaycastHit h) => h.colliderInstanceID;
+#endif
+
+    // q45d: rays sent and not read (the eyes put away): waited for and let go.
+    void DropRays()
+    {
+        if (!raysOut) return;
+        raysDone.Complete();
+        raysOut = false;
+        rayCommands.Dispose();
+        rayHits.Dispose();
+    }
 
     // The frame's header line (bridge/PROTOCOL.md, "The eyes' wire"), the
     // same for the library and the program.

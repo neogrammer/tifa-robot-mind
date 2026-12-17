@@ -197,6 +197,18 @@ public class TifaVrPanel : MonoBehaviour
         return "hold the " + ButtonName(ears.talkButton) + " and talk: she hears the microphone only while it is held";
     }
 
+    // q45d: the battery's two buttons, for the help page.
+    string BatteryButtons()
+    {
+        if (client == null) return "";
+        string s = "";
+        if (client.fastDrainPerSecond > 0f)
+            s += ButtonName(client.drainButton) + " held, off her dock: drain her fast, down to where she makes for her charger\n";
+        if (client.fastChargePerSecond > 0f && ears != null && ears.enabled && ears.holdToSpeak)
+            s += ButtonName(ears.talkButton) + " held while she charges on her dock: charge her fast (no speaking)\n";
+        return s;
+    }
+
     static string ButtonName(TifaVrRig.Button b)
     {
         switch (b)
@@ -297,6 +309,7 @@ public class TifaVrPanel : MonoBehaviour
                 return "X: next page\nY: ask her how she feels\nleft grip + Y: save her memory\nleft trigger + Y: sleep (consolidate memory)\n" +
                        (TalkButtonIs(TifaVrRig.Button.RightTrigger) ? "say page: right grip for the next line, Y to say it\n" : "say page: right trigger / grip to choose a line, Y to say it\n") +
                        (HowToSpeak().Length > 0 ? "to speak: " + HowToSpeak() + "\n" : "") +
+                       BatteryButtons() +
                        "B: hide / show this panel\nA: ghost (fly, unseen) / person (walk, she sees you)\n" +
                        "left stick: move along where you look; right stick: turn (ghost: up and down)\n\n" +
                        "journal file: " + client.journalPath + "\nmind: " + client.nativeStatus;

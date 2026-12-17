@@ -166,6 +166,7 @@ json::Value Memory::to_json() const {
       je.set("called_share", e.called_share).set("called_sites", e.called_sites);
       if (e.called_tried) je.set("called_tried", true);
       if (e.called_confirmed) je.set("called_confirmed", true);
+      if (!e.thanked_as.empty()) je.set("thanked_as", e.thanked_as);  // q45f
     }
     if (!e.called_was.empty()) je.set("called_was", e.called_was);
     if (e.asked > 0 || e.carded || e.ask_due || e.like_of != kNoEntity || !e.advised_as.empty() || !e.looked_as.empty()) {  // Quest 19: what she asked her advisor of it
@@ -440,6 +441,7 @@ bool Memory::from_json(const json::Value& v, std::string& err) {
     e.called_sites = static_cast<int>(je["called_sites"].as_number(0.0));
     e.called_tried = je["called_tried"].as_bool();
     e.called_confirmed = je["called_confirmed"].as_bool();
+    e.thanked_as = je["thanked_as"].as_string();  // q45f
     e.picture = je["picture"].as_string();
     e.pictured = je.has("pictured") ? static_cast<Tick>(je["pictured"].as_number()) : -1;
     e.studied = static_cast<int>(je["studied"].as_number(0.0));
@@ -768,6 +770,10 @@ json::Value Mind::to_json() const {
   // q45c: her no's were judged since the building's people answered what she showed (a memory without this lets go
   // of its no's for washing hands as it is taken up, once).
   v.set("nos_judged", true);
+  // q45e: what she read things are for was judged the same way since (a memory without this takes up again what
+  // those wrong no's made her drop for washing hands, once).
+  v.set("uses_judged", true);
+  v.set("uses_judged_by_name", true);  // q45f
   // q45c: how fast she goes and how fast her battery runs down, as she has learned them (the battery budget works
   // from them; a memory without them starts from the text world's, as before).
   v.set("estimates", json::Value::array().push(static_cast<double>(speed_est_)).push(static_cast<double>(drain_est_)).push(static_cast<double>(home_way_scale_)));
@@ -1221,6 +1227,45 @@ bool Mind::restore(const json::Value& v, std::string& err) {
     nos_let_go_ += static_cast<int>(n);
     journal_.log(now_, "taking up my memory, I let go of the no's I held for washing hands (" + list +
                            "): they were answers about something else, not about what I showed them");
+  }
+  // q45e (the user, 15 December: "number 2", washing hands): the same wrong no's counted against what she had read
+  // sinks are for (settle_use), twice, so that word was dropped, and letting the no's go (q45c) did not bring it back:
+  // after his q45c and q45d runs nobody who asked to wash their hands was shown a sink (0 of 7; "I know of nothing
+  // for what Pat needs", or a washing machine looked for). A memory from before q45e takes that word up again, once:
+  // what counted against a use for washing hands is let go, and the things it was tried on may be tried again.
+  // q45f (the user, 15 December: "her memory takes the sink fact up once more"): in his q45e run the word came back,
+  // and two no's at things wrongly called sinks (a silver box; a spot where nothing was) took it down again. A memory
+  // saved before q45f takes it up once more, and the no's are set against what they were about: the names of the
+  // things they were said at, where no person gave or confirmed those names.
+  if (!v.has("uses_judged") || (nos_name_first_ && !v.has("uses_judged_by_name"))) {
+    std::set<std::string> kinds;
+    std::set<EntityId> at;
+    for (auto& n : mem_.kind_notes) {
+      if (n.key != "use" || (!n.dropped && n.failed == 0) || need_fit("wash|clean hand", n.value) <= 0.f) continue;
+      at.insert(n.tried_on.begin(), n.tried_on.end());
+      n.dropped = false;
+      n.failed = 0;
+      n.tried_on.clear();
+      kinds.insert(n.kind);
+      uses_taken_up_++;
+    }
+    if (!kinds.empty()) {
+      std::string list;
+      for (const auto& k : kinds) list += (list.empty() ? "" : ", ") + plural_of(k);
+      journal_.log(now_, "taking up my memory, I go again by what I read is for washing hands (" + list +
+                             "): the no's that counted against it were answers about something else");
+    }
+    if (nos_name_first_)
+      for (const EntityId t : at) {
+        if (t < 0 || static_cast<size_t>(t) >= mem_.entities.size()) continue;
+        EntityRecord& e = mem_.tag(t);
+        if (e.called.empty() || !kinds.count(e.called) || name_by_person(e)) continue;
+        names_let_go_at_take_up_++;
+        const std::string why = "taking up my memory: someone did not want " + mem_.name_of(t) + " for washing their hands, and no person ever told me it is one of the " +
+                                plural_of(e.called);
+        if (read_names_doubted_ && !e.doubted) doubt_name(t, "", why);
+        else let_name_go(t, why);
+      }
   }
   // Quest 17: a memory from before she knew kinds holds one thing many times
   // over (her one dock twelve times on 16 November). Gone over once, here.

@@ -15156,6 +15156,7 @@ void Mind::let_name_go(EntityId thing, const std::string& why) {
   e.called_share = 0.f;
   e.called_sites = 0;
   e.called_tried = e.called_confirmed = false;
+  e.thanked_as.clear();  // q45f
   e.hand_told = false;  // 21 November
   e.doubted = false;
   e.doubt_rival.clear();
@@ -17846,24 +17847,54 @@ int Mind::pick_for_need(const Observation& obs, std::string& line, bool again) {
   if (light_need)
     for (const auto& e : mem_.entities)
       if (!e.person && !e.called.empty() && switch_state(e.state_seen)) set_kinds.insert(e.called);
+  EntityId was_pick = kNoEntity, was_other = kNoEntity;  // q45f: what the nearest alone would have been
   for (int pass = 0; pass < 2 && pick == kNoEntity && other == kNoEntity; ++pass) {
-    float pd = 1e9f, od = 1e9f;
+    float pd = 1e9f, od = 1e9f, wpd = 1e9f, wod = 1e9f;
+    int psure = -2, osure = -2;
     for (const auto& e : mem_.entities) {
       if (e.person || e.seen == 0 || e.same_as != kNoEntity || e.id == mem_.dock || l.tried.count(e.id)) continue;
       if (light_need && (switch_state(e.state_seen) || set_kinds.count(e.called))) continue;
       const auto f = fit.find(e.called);
       if (f == fit.end() || f->second <= 0.f || (hurts.count(e.called) > 0) != (pass == 1) || known_missing(e.id)) continue;
       const float d = way_to(e.lx, e.ly, obs) * (top > 0.f ? top / f->second : 1.f);
+      // q45f: a surer name first (a person's word, then her own proof, then only read, then one in doubt), the nearest
+      // within that.
+      const int sure = !nos_name_first_ ? 0 : name_by_person(e) ? 2 : e.doubted ? -1 : name_stands(e) ? 1 : 0;
       if (floor_of_x(e.lx) == floor_) {
-        if (d < pd) {
+        if (d < wpd) {
+          wpd = d;
+          was_pick = e.id;
+        }
+        if (sure > psure || (sure == psure && d < pd)) {
           pd = d;
+          psure = sure;
           pick = e.id;
         }
-      } else if (d < od) {
-        od = d;
-        other = e.id;
+      } else {
+        if (d < wod) {
+          wod = d;
+          was_other = e.id;
+        }
+        if (sure > osure || (sure == osure && d < od)) {
+          od = d;
+          osure = sure;
+          other = e.id;
+        }
       }
     }
+    // q45f: a thing whose name a person gave or confirmed, on another floor, before one on hers that no person did; and
+    // anything not in doubt, on another floor, before a thing on hers whose name is in doubt (his q45e run: the silver
+    // box she called a sink, doubted after a no and made a sink again by a study, was all she had on the lobby floor).
+    if (nos_name_first_ && pick != kNoEntity && other != kNoEntity && ((osure == 2 && psure < 2) || (psure == -1 && osure >= 0))) pick = kNoEntity;
+  }
+  if (nos_name_first_ && (pick != was_pick || (pick == kNoEntity && other != was_other))) {
+    picked_by_name_++;
+    const EntityId p = pick != kNoEntity ? pick : other;
+    journal_.log(now_, "for what " + who + " needs I go by " + mem_.name_of(p) + ": " +
+                           (name_by_person(mem_.tag(p)) ? "someone told me what it is"
+                            : name_stands(mem_.tag(p))  ? "I have made sure what it is"
+                                                        : "I am not in doubt of what it is") +
+                           "; nearer things I only took for that by their look, or am in doubt of");
   }
   l.thing = kNoEntity;
   l.shown = false;
@@ -17939,6 +17970,7 @@ void Mind::settle_use(EntityId thing, bool right) {
     }
   if (right) {
     e.called_tried = true;  // what she knew of the kind came true on the thing: its name with it
+    if (nos_name_first_) e.thanked_as = kind;  // q45f: a person's word on its name
     for (size_t i : went) {
       KindNote& n = mem_.kind_notes[i];
       n.tried_on.insert(thing);
@@ -17951,6 +17983,21 @@ void Mind::settle_use(EntityId thing, bool right) {
   }
   if (!name_stands(e)) {
     let_name_go(thing, who + " did not want " + tn + " for what they needed");
+    return;
+  }
+  // q45f: a name that stands only by her own proof is what the no is about first: the kind's word stays as it was.
+  // A first no puts the name in doubt (as Quest 28's rule does a name only tried, and now one her eyes or a study
+  // confirmed too); a no at a name already in doubt lets it go.
+  if (nos_name_first_ && !name_by_person(e)) {
+    nos_at_names_++;
+    journal_.log(now_, "no person ever told me " + tn + " is " + a_kind(kind) + ": the no is about my name for it, not about what I know " +
+                           plural_of(kind) + " are for");
+    if (read_names_doubted_ && !e.doubted) {
+      read_names_doubted_count_++;
+      doubt_name(thing, "", who + " did not want " + tn + " for what they needed");
+    } else {
+      let_name_go(thing, who + " did not want " + tn + " for what they needed");
+    }
     return;
   }
   for (size_t i : went) {

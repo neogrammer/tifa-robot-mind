@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <utility>
 #include "tifa/web.h"
 
@@ -539,6 +540,18 @@ NeedSaid need_said(const std::string& heard) {
   return out;
 }
 
+// q45f (the user, 15 December: "find why a door fact fits washing hands"): a need's word matches the start of a word
+// in what a thing is for ("wash" in "washing", "writ" in "writing"), and so "hand" matched "handle": thingpedia's
+// "closing a doorway; opened by its handle" made a door half a fit for washing hands, and in his q45e run she showed
+// Pat a silver door for it. Words that begin as a need's word does and mean something else do not count for it.
+namespace {
+bool need_words_strict = true;
+const std::set<std::string> kFalseFriends = {"handle", "handles", "handled", "handling", "handy", "lightly", "situation",
+                                              "situations", "situated", "restless", "restroom", "restrooms", "cookie", "cookies"};
+}  // namespace
+void set_need_words_strict(bool on) { need_words_strict = on; }
+bool need_words_strict_on() { return need_words_strict; }
+
 float need_fit(const std::string& about, const std::string& use) {
   std::vector<std::string> uw;
   std::string cur;
@@ -560,7 +573,7 @@ float need_fit(const std::string& about, const std::string& use) {
       const size_t bar = g.find('|', at);
       const std::string way = g.substr(at, bar == std::string::npos ? std::string::npos : bar - at);
       for (const auto& w : uw)
-        if (!way.empty() && w.compare(0, way.size(), way) == 0) any = true;
+        if (!way.empty() && w.compare(0, way.size(), way) == 0 && !(need_words_strict && w.size() > way.size() && kFalseFriends.count(w))) any = true;
       if (bar == std::string::npos) break;
       at = bar + 1;
     }
