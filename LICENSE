@@ -1,0 +1,13 @@
+Copyright (c) 2026 neogrammer. All rights reserved.
+
+This repository is published so that judges and the public can read it, build it and run it in order to
+evaluate the project. No other use, copying, modification, redistribution or commercial use is permitted
+without written permission from the author.
+
+Third-party parts keep their own licenses:
+
+  * The Lato font in tifa/bridge/unity/Resources/ is under the SIL Open Font License 1.1
+    (tifa/bridge/unity/Resources/TifaFont-OFL.txt).
+
+Libraries and models that the project uses at run time (OpenCV, Vosk, sherpa-onnx, ONNX Runtime, llama.cpp,
+the Qwen models, CLIP, the Piper voice) are not included in this repository and remain under their own licenses.
