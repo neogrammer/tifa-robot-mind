@@ -1,0 +1,8 @@
+/* The advisor's library (the world model, phase 1) shows only its C API:
+   the C++ that goes into it (its own and the standard library's templates)
+   stays inside, as the ears' does, so two of her libraries in one app never
+   use each other's copies. */
+{
+  global: tifa_advisor_*;
+  local: *;
+};

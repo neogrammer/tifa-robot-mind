@@ -1,0 +1,7 @@
+/* The ears' library (Tifa on the Quest 5) shows only its C API: the C++
+   that goes into it (its own and the standard library's templates) stays
+   inside, so two of her libraries in one app never use each other's copies. */
+{
+  global: tifa_ears_*;
+  local: *;
+};
