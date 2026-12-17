@@ -612,6 +612,14 @@ class Mind {
   void set_calls_answered(bool on) { calls_answered_ = on; }
   bool calls_answered() const { return calls_answered_; }
   int calls_heard() const { return calls_heard_; }    // calls from nobody she could see, gone to see about
+  // q45g (the user, 16 December: "Need heard out of sight"). His q45f run: Sam asked for washing hands from behind her
+  // as she went through a doorway; she looked, went to "look who it was", and let the words go 21 ticks later
+  // ("found nobody there") before she ever got to where they came from. On: an ask from someone she cannot see (a need
+  // in their words) is gone to and kept as a call is: at once, until she has seen the spot up close or 150 ticks pass.
+  void set_asks_from_unseen_kept(bool on) { asks_unseen_kept_ = on; }
+  bool asks_from_unseen_kept_on() const { return asks_unseen_kept_; }
+  int asks_heard_unseen() const { return asks_heard_unseen_; }  // asks from nobody she could see, gone to see about
+  int asks_found() const { return asks_found_; }                // and whose they were, found there
   int calls_found() const { return calls_found_; }    // the words given to someone she found near the spot
   int calls_nobody() const { return calls_nobody_; }  // let go: nobody there, or the time was up
   // q35b (22 November, the headset): the walk to a call's spot is hers until
@@ -2323,6 +2331,7 @@ class Mind {
     Heard heard;
     int tries = 0;
     bool call = false;  // Quest 20: someone calling her from where she can see nobody, gone to see about
+    bool ask = false;   // q45g: the call is an ask (a need in their words), gone to see about as a call is
     Tick since = 0;     // her clock when she set out to see who called
     std::string key;    // the call's key, as the novelty has it
     bool fresh = false;  // Quest 28: heard this tick
@@ -2450,6 +2459,8 @@ class Mind {
   // Quest 20: calls from where she can see nobody, and following until released.
   bool calls_answered_ = true;
   int calls_heard_ = 0, calls_found_ = 0, calls_nobody_ = 0;
+  bool asks_unseen_kept_ = true;  // q45g
+  int asks_heard_unseen_ = 0, asks_found_ = 0;
   std::set<std::string> calls_done_;  // calls whose spot she has been to and seen, with nobody there
   std::map<std::string, EntityId> calls_taken_;  // q35b: calls whose words were taken as those of someone she saw calling her
   std::set<std::string> calls_unreached_;        // q35b: calls whose spot she could not get to (and said so)

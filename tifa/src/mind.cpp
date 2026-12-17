@@ -6709,17 +6709,44 @@ void Mind::hear(const Observation& obs) {
       // "help") from where she can see nobody, once she has turned to look:
       // she goes to see who, at once, and the words wait for her until she
       // has seen the spot up close, or for kCallKeepTicks.
-      if (calls_answered_ && (pw.call || is_call(raw.word, h.word))) {
+      // (The person she last saw where it came from: worked out here, used below; q45g needs it first.)
+      EntityId last = kNoEntity, last_far = kNoEntity;
+      float ld = kHearRange, ld_far = kHearRange;
+      for (const auto& e : mem_.entities) {
+        if (!e.person || e.seen == 0 || e.last_place != place_ || now_ - e.last_seen > 300 || visible_of(e.id)) continue;
+        const float d = dist(e.lx, e.ly, h.x, h.y);
+        if (d < ld_far) {  // (the person the q43b mind takes it for)
+          ld_far = d;
+          last_far = e.id;
+        }
+        // Quest 28 ("Asks heard as the asker's", found by the need probe with the words said from behind her): the
+        // person she last saw there is someone she last saw within kVoiceStep of where it came from, and not one she
+        // saw away from it as it came (PendingWord::not_them); else it is a voice to go and look for.
+        if (voices_by_spot_ && (d > kVoiceStep || std::find(pw.not_them.begin(), pw.not_them.end(), e.id) != pw.not_them.end())) continue;
+        if (d < ld) {
+          ld = d;
+          last = e.id;
+        }
+      }
+      if (!(calls_answered_ && (pw.call || is_call(raw.word, h.word))) && last != last_far && last_far != kNoEntity && pw.tries == 0)
+        voices_unseen_++;  // (a word once, as it is first taken up; a call never came this far)
+      // q45g: an ask (a need in their words, by her phrases or the understanding's meaning) from where she last saw
+      // nobody is gone to as a call is.
+      const bool ask = !pw.call && asks_unseen_kept_ && needs_answered_ && last == kNoEntity && !is_call(raw.word, h.word) &&
+                       (!need_said(raw.word).empty() || (understood_on_ && !raw.need.empty() && !need_by_words(raw.need).empty()));
+      if (calls_answered_ && (pw.call || is_call(raw.word, h.word) || ask)) {
         if (!pw.call && has_novelty_ && novelty_.call) {
           join_call(pw, h, said);  // q35b: from elsewhere, once her head has turned to look
         } else if (!pw.call) {
           pw.call = true;
+          pw.ask = ask;
           pw.since = clock_;
           pw.key = fmt("call %.0f,%.0f", h.x, h.y);
           pw.tries = who_spoke_ticks_ + 1;
-          calls_heard_++;
+          (ask ? asks_heard_unseen_ : calls_heard_)++;
           voices_looked_for_++;
-          journal_.log(now_, "heard \"" + said + fmt("\" from over by (%.0f, %.0f), and nobody I can see there: someone is calling me; I go and see who", lx(h.x), h.y));
+          journal_.log(now_, "heard \"" + said + fmt("\" from over by (%.0f, %.0f), and nobody I can see there: ", lx(h.x), h.y) +
+                                 (ask ? "someone is asking for something; I go and see who" : "someone is calling me; I go and see who"));
           Sound voice;
           voice.placed = true;
           voice.x = h.x;
@@ -6756,25 +6783,6 @@ void Mind::hear(const Observation& obs) {
       // saw there, when she saw someone there lately and they are not in
       // view elsewhere; else a voice to go and look for, as she goes to see
       // about a noise, its words kept meanwhile. Never words to drop.
-      EntityId last = kNoEntity, last_far = kNoEntity;
-      float ld = kHearRange, ld_far = kHearRange;
-      for (const auto& e : mem_.entities) {
-        if (!e.person || e.seen == 0 || e.last_place != place_ || now_ - e.last_seen > 300 || visible_of(e.id)) continue;
-        const float d = dist(e.lx, e.ly, h.x, h.y);
-        if (d < ld_far) {  // (the person the q43b mind takes it for)
-          ld_far = d;
-          last_far = e.id;
-        }
-        // Quest 28 ("Asks heard as the asker's", found by the need probe with the words said from behind her): the
-        // person she last saw there is someone she last saw within kVoiceStep of where it came from, and not one she
-        // saw away from it as it came (PendingWord::not_them); else it is a voice to go and look for.
-        if (voices_by_spot_ && (d > kVoiceStep || std::find(pw.not_them.begin(), pw.not_them.end(), e.id) != pw.not_them.end())) continue;
-        if (d < ld) {
-          ld = d;
-          last = e.id;
-        }
-      }
-      if (last != last_far && last_far != kNoEntity && pw.tries == 0) voices_unseen_++;  // (a word once, as it is first taken up)
       if (last != kNoEntity) {
         const auto& le = mem_.entity(last);
         remembered_who = Visible{};
@@ -6811,8 +6819,8 @@ void Mind::hear(const Observation& obs) {
     // Quest 20: who called her, seen near where the call came from.
     if (pw.call && taken_by == kNoEntity && !found_now.count(pw.key)) {
       found_now.insert(pw.key);  // (q35b: once for a call, whatever words it had)
-      calls_found_++;
-      journal_.log(now_, "it was " + mem_.name_of(who->id) + " who called me");
+      (pw.ask ? asks_found_ : calls_found_)++;
+      journal_.log(now_, "it was " + mem_.name_of(who->id) + (pw.ask ? " who asked" : " who called me"));
       if (has_novelty_ && novelty_.call && novelty_.key == pw.key) resolve_novelty("", false);
       for (size_t li = 0; li < later_.size(); ++li)
         if (later_[li].key == pw.key) {

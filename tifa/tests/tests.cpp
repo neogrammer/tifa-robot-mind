@@ -18301,6 +18301,51 @@ TEST(a_call_with_nobody_there_is_let_go_once_she_has_seen_the_spot) {
   CHECK(mind.calls_found() == 0);
 }
 
+#ifndef Q45E_MIND
+// q45g (the user, 16 December: "Need heard out of sight"). His q45f run: Sam asked for washing hands from behind her as
+// she went through a doorway; she went to "look who it was" and let the words go 21 ticks later, before she got there.
+TEST(an_ask_from_where_she_sees_nobody_is_gone_to_as_a_call_is_and_becomes_their_need) {
+  for (int off = 0; off < 2; ++off) {
+    sim::World world = two_rooms(27);
+    tifa::Mind mind(27, mid(0.4f), tifa::Virtues::standard());
+    if (off) mind.set_asks_from_unseen_kept(false);
+    run(world, mind, 3);
+    world.say("jo", "I need to sit down");
+    bool came = false;
+    run(world, mind, 150, [&](int) { came = came || tifa::dist(world.x(), world.y(), 13.f, 7.f) <= 1.6f; });
+    if (!off) {
+      CHECK_MSG(mind.journal().contains("and nobody I can see there: someone is asking for something; I go and see who"), mind.journal().tail(12));
+      CHECK(mind.journal().contains("it was Jo who asked"));
+      CHECK(mind.journal().contains("Jo needs something for sitting on"));
+      CHECK(!mind.journal().contains("found nobody there"));
+      CHECK_MSG(came, "did not come to Jo");
+      CHECK(mind.asks_heard_unseen() == 1 && mind.asks_found() == 1);
+      CHECK(mind.calls_heard() == 0 && mind.calls_found() == 0);  // an ask is not counted as a call
+    } else {
+      // q45f's way: looked for a while, and let go.
+      CHECK(!mind.journal().contains("someone is asking for something"));
+      CHECK_MSG(!mind.journal().contains("Jo needs something for sitting on"), mind.journal().tail(12));
+      CHECK(mind.journal().contains("found nobody there: I let it go"));
+      CHECK(mind.asks_heard_unseen() == 0);
+    }
+  }
+}
+
+TEST(an_ask_with_nobody_there_is_let_go_once_she_has_seen_the_spot) {
+  sim::World world = two_rooms(28);
+  tifa::Mind mind(28, mid(0.4f), tifa::Virtues::standard());
+  run(world, mind, 3);
+  world.say("jo", "I need to sit down");
+  run(world, mind, 1);
+  world.find("jo")->floor = 1;  // asked and went: nobody there when she gets there
+  run(world, mind, 160);
+  CHECK(mind.journal().contains("someone is asking for something; I go and see who"));
+  CHECK(mind.journal().contains("from nobody I can see, and found nobody there: I let it go"));
+  CHECK(!mind.journal().contains("Jo needs"));
+  CHECK(mind.asks_heard_unseen() == 1 && mind.asks_found() == 0);
+}
+#endif
+
 TEST(following_someone_she_cannot_see_their_voice_is_theirs_and_tells_her_where_they_are) {
   sim::World world = follow_room(29, true);
   tifa::Mind mind(29, mid(0.4f), tifa::Virtues::standard());
