@@ -239,6 +239,9 @@ public class TifaClient : MonoBehaviour
     [Header("Battery")]
     [Range(0, 100)] public float battery = 100f;
     public float drainIdle = 0.15f, drainMove = 0.25f, chargeRate = 4f;
+    [Tooltip("q45b (the user, 15 December: \"when she is charging, the speak button when held makes her charge really fast, like 20% every second\"): while she is on her dock, holding the talk button (TifaEars' Talk Button) charges her this many percent a second. 0: off. The microphone is heard while it is held, as always.")]
+    public float fastChargePerSecond = 20f;
+    public int fastCharges;  // read-only: charges sped up so far
 
     [Header("Controls")]
     public bool stopAsserted = false;  // the hardware stop: tick this in the Inspector
@@ -524,6 +527,16 @@ public class TifaClient : MonoBehaviour
     float accumulator;
     long tick;
     bool contact, docked, docking, collision, pushed, fell;
+    /// q45c (the user, 15 December: "Fix the judge"): where the thing she last walked up to is (a thing, or a person),
+    /// and how long ago, in seconds: TifaAskers judges what she shows by it. False when she has walked up to nothing.
+    public bool LastApproach(out Vector3 at, out float ago)
+    {
+        at = lastApproach;
+        ago = Time.time - lastApproachAt;
+        return lastApproachAt >= 0f;
+    }
+    Vector3 lastApproach;
+    float lastApproachAt = -1f;
     /// Quest 28 (the user, 27 November: "No asks while she sleeps"): on her dock and charging she is asleep, as her
     /// mind has it (it sleeps while docked with the battery under 99 and wakes when full).
     public bool AsleepOnDock => docked && battery < 99f;
@@ -535,13 +548,15 @@ public class TifaClient : MonoBehaviour
     readonly List<Vector2> pendingWordPositions = new List<Vector2>();
     readonly List<float> pendingWordConfs = new List<float>();
     // Quest 29: what a small model made of the sentence each word came in (null: nothing asked or nothing came).
-    class WordMeaning { public string said = "", need = "", thing = ""; public bool negated; }
+    class WordMeaning { public string said = "", need = "", thing = ""; public bool negated, late; }
     readonly List<WordMeaning> pendingWordMeanings = new List<WordMeaning>();
     WordMeaning nextMeaning;  // the meaning of the next word AddWord takes
-    // Quest 29: heard words waiting a short while for their sentence's meaning (TifaUnderstand.holdSeconds).
-    class HeldWord { public string word, sentence; public float conf, bearing, since; public bool relative, yours; public ulong id; }
-    readonly List<HeldWord> heldWords = new List<HeldWord>();
-    public int wordsUnderstood, wordsNotWaitedFor;  // read-only (Quest 29): words that went on with a meaning; held words that went on without one
+    // q45c (15 December, after his q45 run: a word held 3 s for a meaning that took 3 to 8 s): no word waits for its
+    // meaning. The word goes to her at once with its sentence; the sentence's meaning, when the small model has made
+    // it out, goes after it as a heard entry of its own ("late"), from where the word came from.
+    class AwaitedMeaning { public string word, sentence; public Vector2 at; public ulong id; public float since; }
+    readonly List<AwaitedMeaning> awaitedMeanings = new List<AwaitedMeaning>();
+    public int meaningsSent, meaningsWithoutNeed, meaningsNotCome;  // read-only (q45c): meanings sent after their words; come with nothing to send; never come
     // Noises since the last tick (iteration 13): where from (or nowhere she
     // can tell), how loud, what kind. TifaNoise adds placed ones; the ears
     // add unplaced ones.
@@ -1053,23 +1068,21 @@ public class TifaClient : MonoBehaviour
             bool yours = ears.FromVisitor;
             foreach (var w in ears.Poll())
             {
-                // Quest 29: the whole sentence (the ears' second recognizer) to the small model. While it answers,
-                // the word waits a moment for its meaning; otherwise it goes on at once with the sentence alone.
+                // Quest 29: the whole sentence (the ears' second recognizer) to the small model. q45c: the word goes
+                // on at once with the sentence; its meaning follows when it comes (SendLateMeanings).
                 string sentence = (w.check ?? "").Trim();
                 ulong asked = understand != null && sentence.Length > 0 && !IsSpokenStop(w.word) ? understand.Ask(sentence) : 0;
-                if (asked != 0 && understand.Holds)
-                {
-                    heldWords.Add(new HeldWord { word = w.word, sentence = sentence, conf = w.conf, bearing = w.bearing, relative = w.relative, yours = yours,
-                                                 id = asked, since = Time.realtimeSinceStartup });
-                    continue;
-                }
-                if (asked != 0) understand.Forget(asked);
                 if (sentence.Length > 0) nextMeaning = new WordMeaning { said = sentence };
+                int before = pendingWords.Count;
                 if (yours) SpeakAsVisitor(w.word, w.conf, true);
                 else Speak(w.word, w.conf, true, w.relative, w.bearing);
                 nextMeaning = null;
+                if (asked == 0) continue;
+                if (pendingWords.Count > before)  // said to her (not from another floor): its meaning will come from the same spot
+                    awaitedMeanings.Add(new AwaitedMeaning { word = w.word, sentence = sentence, at = pendingWordPositions[pendingWordPositions.Count - 1],
+                                                             id = asked, since = Time.realtimeSinceStartup });
+                else understand.Forget(asked);
             }
-            ReleaseHeldWords();
             foreach (var n in ears.noises)
             {
                 var sound = new PendingSound { placed = false, x = Pos.x, y = Pos.y, level = n.level, kind = string.IsNullOrEmpty(n.kind) ? "noise" : n.kind,
@@ -1085,6 +1098,7 @@ public class TifaClient : MonoBehaviour
                 pendingSounds.Add(sound);
             }
         }
+        SendLateMeanings();  // q45c
         sb.Append(",\"heard\":[");
         if (!stopAsserted)
         {
@@ -1102,6 +1116,7 @@ public class TifaClient : MonoBehaviour
                     if (!string.IsNullOrEmpty(wm.need)) sb.Append(",\"need\":\"").Append(Escape(wm.need)).Append("\"");
                     if (!string.IsNullOrEmpty(wm.thing)) sb.Append(",\"thing\":\"").Append(Escape(wm.thing)).Append("\"");
                     if (wm.negated) sb.Append(",\"negated\":true");
+                    if (wm.late) sb.Append(",\"late\":true");  // q45c: the meaning of a word that went before
                 }
                 sb.Append("}");
             }
@@ -1535,36 +1550,39 @@ public class TifaClient : MonoBehaviour
         Debug.Log($"{whoName} says to Tifa: \"{word}\"" + (conf < 1f ? $" ({Mathf.RoundToInt(conf * 100f)}% sure)" : ""));
     }
 
-    // Quest 29: held words whose meaning has come, or whose wait is over, go on to her (in the order heard), each
-    // from whoever says it now, as any heard word does.
-    void ReleaseHeldWords()
+    // q45c: the meanings that have come for words gone to her before: each with a need, a thing or a "not" goes to her
+    // as a heard entry of its own (late), the word and sentence it belongs to, from where the word came from. One that
+    // has not come in TifaUnderstand's wait is let go.
+    void SendLateMeanings()
     {
-        if (heldWords.Count == 0) return;
+        if (awaitedMeanings.Count == 0) return;
         float now = Time.realtimeSinceStartup;
-        float wait = understand != null ? understand.HoldFor : 0f;
-        while (heldWords.Count > 0)
+        float wait = understand != null ? understand.MaxWait : 0f;
+        for (int i = 0; i < awaitedMeanings.Count; i++)
         {
-            var h = heldWords[0];
-            var m = understand != null ? understand.Take(h.id) : null;
-            bool over = understand == null || now - h.since >= wait;
-            if (m == null && !over) break;  // the first still waits: the later ones wait behind it
-            heldWords.RemoveAt(0);
-            nextMeaning = new WordMeaning { said = h.sentence };
-            if (m != null)
+            var a = awaitedMeanings[i];
+            var m = understand != null ? understand.Take(a.id) : null;
+            if (m == null)
             {
-                nextMeaning.need = m.need ?? "";
-                nextMeaning.thing = m.thing ?? "";
-                nextMeaning.negated = m.negated;
-                wordsUnderstood++;
+                if (understand != null && now - a.since < wait) continue;
+                understand?.Forget(a.id);
+                meaningsNotCome++;
             }
-            else
+            else if (string.IsNullOrEmpty(m.need) && string.IsNullOrEmpty(m.thing) && !m.negated)
             {
-                understand?.Forget(h.id);
-                wordsNotWaitedFor++;
+                meaningsWithoutNeed++;
             }
-            if (h.yours) SpeakAsVisitor(h.word, h.conf, true);
-            else Speak(h.word, h.conf, true, h.relative, h.bearing);
-            nextMeaning = null;
+            else if (!stopAsserted)
+            {
+                pendingWords.Add(a.word);
+                pendingWordPositions.Add(a.at);
+                pendingWordConfs.Add(1f);
+                pendingWordMeanings.Add(new WordMeaning { said = a.sentence, need = m.need ?? "", thing = m.thing ?? "", negated = m.negated, late = true });
+                meaningsSent++;
+                Debug.Log("Tifa understand: the meaning of \"" + a.sentence + "\" goes to her after its word (" +
+                          (now - a.since).ToString("F1", CultureInfo.InvariantCulture) + " s)");
+            }
+            awaitedMeanings.RemoveAt(i--);
         }
     }
 
@@ -1813,6 +1831,11 @@ public class TifaClient : MonoBehaviour
             case "go-to-dock":
                 moved = MoveToward(target, it.act == "explore" ? 0f : Mathf.Max(it.stop_at, 0.3f), there);
                 docking = it.act == "go-to-dock";
+                if (it.act == "approach" || it.act == "approach-cautiously")  // q45c: what she walks up to, for TifaAskers
+                {
+                    lastApproachAt = Time.time;
+                    lastApproach = new Vector3(target.x, transform.position.y, target.y);
+                }
                 break;
             case "retreat":
                 moved = MoveToward(me + (me - target).normalized * 2f, 0f);
@@ -2345,13 +2368,40 @@ public class TifaClient : MonoBehaviour
         }
         if (docked)
         {
-            battery = Mathf.Min(100f, battery + chargeRate);
+            float rate = chargeRate;
+            if (fastChargePerSecond > 0f && TalkHeld())  // q45b: the talk button held while she charges
+            {
+                rate = Mathf.Max(rate, fastChargePerSecond / Mathf.Max(1f, tickRate));
+                if (!fastChargeSaid)
+                {
+                    fastChargeSaid = true;
+                    fastCharges++;
+                    Debug.Log("Tifa: fast charge: the talk button held on her dock (" + fastChargePerSecond.ToString("F0", CultureInfo.InvariantCulture) + "% a second), from " + battery.ToString("F0", CultureInfo.InvariantCulture) + "%");
+                }
+            }
+            else if (fastChargeSaid)
+            {
+                fastChargeSaid = false;
+                Debug.Log("Tifa: fast charge let go at " + battery.ToString("F0", CultureInfo.InvariantCulture) + "%");
+            }
+            battery = Mathf.Min(100f, battery + rate);
             if (hibernating && battery >= 99f) hibernating = false;
         }
         else if (!hibernating)
         {
             battery = Mathf.Max(0f, battery - drainIdle - (moved ? drainMove : 0f));
         }
+    }
+
+    // q45b: the talk button (TifaEars' Talk Button) held now, on the headset's controller (in the Editor, as the rig
+    // maps the keyboard). False with no rig in the scene.
+    bool fastChargeSaid;
+    TifaVrRig talkRig;
+    bool TalkHeld()
+    {
+        if (talkRig == null) talkRig = FindFirstObjectByType<TifaVrRig>();
+        var button = ears != null ? ears.talkButton : TifaVrRig.Button.RightTrigger;
+        return talkRig != null && talkRig.Held(button);  // (the rig maps the Editor's keys to its buttons)
     }
 
     // 21 November, late (the user: "Dock holds her, plus a log"): when she leaves her dock before she is full, the body

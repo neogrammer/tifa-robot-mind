@@ -852,14 +852,17 @@ void Mind::note_mapping_trouble(const std::string& about, const std::string& kin
   if (!learn_trouble_on_ || about.empty() || kind.empty()) return;
   add_trouble("m" + about + ">" + kind, cost);
   TroubleEvent ev;
-  ev.what = "taking " + plural_of(kind) + " for " + about;
+  // q45c: the need in her words ("for washing hands"), not its key ("wash|clean hand", as his q45 run had it).
+  const std::string words = need_words_of(about);
+  const std::string for_it = words.empty() ? "for " + about : words;
+  ev.what = "taking " + plural_of(kind) + " " + for_it;
   ev.keys.push_back("m" + about + ">" + kind);
   ev.cost = cost;
   ev.when = clock_;
   if (trouble_events_.size() >= 32) trouble_events_.erase(trouble_events_.begin());
   trouble_events_.push_back(ev);
   troubles_noted_++;
-  journal_.log(now_, "I took " + plural_of(kind) + " to be for " + about + ", and it was not so: I will think of them less for it");
+  journal_.log(now_, "I took " + plural_of(kind) + " to be " + for_it + ", and it was not so: I will think of them less for it");
 }
 
 void Mind::review_troubles() {
@@ -6540,11 +6543,20 @@ void Mind::hear(const Observation& obs) {
   std::vector<PendingWord> words;
   words.swap(pending_words_);
   for (auto& w : words) w.fresh = false;
+  std::vector<Heard> late;  // q45c: meanings of words gone before (take_late_meaning, after the words)
   for (const auto& raw : obs.heard) {
+    if (raw.late) {
+      late.push_back(raw);
+      continue;
+    }
     PendingWord fresh;
     fresh.heard = raw;
     fresh.fresh = true;
     words.push_back(fresh);
+  }
+  for (auto it = said_by_.begin(); it != said_by_.end();) {
+    if (clock_ - it->at > kLateMeaningTicks) it = said_by_.erase(it);
+    else ++it;
   }
   // q35b: a call again joins the call she is seeing to (her goal's walk goes
   // to the newest spot): every word of it waits from now, for the newest
@@ -6830,6 +6842,17 @@ void Mind::hear(const Observation& obs) {
     }
     auto& p = mem_.entity(who->id);
     const std::string name = mem_.name_of(who->id);
+    // q45c: whose sentence this was, kept a while for its meaning, which may come after the word.
+    int said_by = -1;
+    if (!raw.said.empty()) {
+      SaidBy sb;
+      sb.said = tidy_words(raw.said);
+      sb.who = who->id;
+      sb.at = clock_;
+      sb.own = sb.said == tidy_words(raw.word);
+      said_by_.push_back(sb);
+      said_by = static_cast<int>(said_by_.size()) - 1;
+    }
     // Her name (iteration 14). Said with it, the words are meant for her: a
     // little surer. Said without it by someone facing another person, not
     // her, they likely are not: a little less sure (never a stop).
@@ -6990,6 +7013,7 @@ void Mind::hear(const Observation& obs) {
       if (!need.empty()) {
         understood_++;
         journal_.log(now_, name + " said \"" + (raw.said.empty() ? raw.word : raw.said) + "\": I understand they want something " + need.words);
+        if (said_by >= 0) said_by_[static_cast<size_t>(said_by)].need_about = need.about;  // q45c
         hear_need(who->id, need, obs);
         continue;
       }
@@ -6998,6 +7022,7 @@ void Mind::hear(const Observation& obs) {
     if (needs_answered_ && h.word.empty()) {
       const NeedSaid need = need_said(raw.word);
       if (!need.empty()) {
+        if (said_by >= 0) said_by_[static_cast<size_t>(said_by)].need_about = need.about;  // q45c
         hear_need(who->id, need, obs);
         continue;
       }
@@ -7371,6 +7396,7 @@ void Mind::hear(const Observation& obs) {
       journal_.log(now_, name + " said \"" + h.word + "\"");
     }
   }
+  for (const auto& m : late) take_late_meaning(m, obs);  // q45c
   // Quest 20: a call's spot seen to is forgotten once no words of it are waiting.
   // (q35b: so too a call whose words were taken as someone's she saw.)
   for (auto it = calls_done_.begin(); it != calls_done_.end();) {
@@ -7391,6 +7417,55 @@ void Mind::hear(const Observation& obs) {
     if (!waiting) it = calls_taken_.erase(it);
     else ++it;
   }
+}
+
+// q45c (15 December, after his q45 run): the meaning of a sentence, come after its word (Heard::late). The body no
+// longer holds a word for its meaning (it held one 3 s, and the small model on the Pi takes 2 to 8): the word went to
+// her at once and did what it does; here is what the model made of the whole sentence, and only its need counts (a
+// "not" and a thing have no rule of hers yet).
+void Mind::take_late_meaning(const Heard& m, const Observation& obs) {
+  if (!needs_answered_ || !understood_on_ || m.need.empty()) return;
+  const NeedSaid need = need_by_words(m.need);
+  if (need.empty()) return;
+  late_meanings_++;
+  const std::string said = tidy_words(m.said.empty() ? m.word : m.said);
+  // Its word still waits for her to see who said it: it takes its meaning along (the Quest 29 need, as it is taken up).
+  for (auto& pw : pending_words_)
+    if (pw.heard.need.empty() && tidy_words(pw.heard.said) == said) {
+      pw.heard.need = m.need;
+      pw.heard.thing = m.thing;
+      pw.heard.negated = m.negated;
+      return;
+    }
+  SaidBy* by = nullptr;
+  for (auto it = said_by_.rbegin(); it != said_by_.rend() && by == nullptr; ++it)
+    if (it->said == said) by = &*it;
+  if (by == nullptr || by->who == kNoEntity) {
+    late_unplaced_++;
+    journal_.log(now_, "I understand now that someone wanted something " + need.words + " (\"" + said + "\"), but not who said it: I let it go");
+    return;
+  }
+  const std::string name = mem_.name_of(by->who);
+  if (by->need_about == need.about) {
+    late_agreed_++;
+    journal_.log(now_, name + " said \"" + said + "\": I understood it so (something " + need.words + ")");
+    return;
+  }
+  if (by->own) {  // her own phrase, word for word: her table knew what it meant
+    late_own_words_++;
+    return;
+  }
+  const bool instead = !by->need_about.empty();
+  by->need_about = need.about;
+  late_needs_taken_++;
+  understood_++;
+  journal_.log(now_, name + " said \"" + said + "\": I understand now: they want something " + need.words +
+                         (instead ? ", not what I took it for" : ""));
+  // A doubt about their word ("Did you say ...?") is answered by this.
+  for (auto di = doubts_.begin(); di != doubts_.end();)
+    if (di->person == by->who) di = doubts_.erase(di);
+    else ++di;
+  hear_need(by->who, need, obs);
 }
 
 // Answers are readouts: built from state at the moment of asking, never

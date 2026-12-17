@@ -22199,6 +22199,203 @@ TEST(a_need_a_language_model_made_out_is_taken_as_that_need) {
   CHECK(tifa::need_by_words("for washing hands").about.size() > 0 && tifa::need_by_words("for flying").empty());
 }
 
+// q45c (15 December, after his q45 run): no word waits for its meaning. The word goes to her at once with its
+// sentence; the meaning comes after it (Heard::late), and its need is taken as the need of whoever said the word,
+// unless the word gave that need already, or the sentence was her own phrase word for word; a need taken from a phrase
+// the sentence was only near to gives way to it. A meaning nobody she heard said is let go; understanding off, none
+// is taken.
+namespace {
+struct LateRun {
+  int needs = 0, taken = 0, agreed = 0, own = 0, unplaced = 0, meanings = 0;
+  std::string need, journal;
+  bool leading_them = false;
+};
+LateRun late_meaning_run(const std::string& word, const std::string& said, const std::string& late_said, const std::string& late_need, bool understood = true) {
+  sim::Config cfg;
+  cfg.sight = true;
+  sim::World w = sim::building_floor(5, cfg);
+  tifa::Mind m(5, q29_mid(), tifa::Virtues::standard());
+  m.set_understood(understood);
+  for (int t = 0; t < 200; ++t) w.apply(m.tick(w.observe()));
+  LateRun r;
+  int pi = -1;
+  for (int i = 0; i < w.count(); ++i)
+    if (w.object(i).person && w.object(i).floor == w.floor()) pi = i;
+  if (pi < 0) return r;
+  w.object(pi).x = w.x() + 1.5f;
+  w.object(pi).y = w.y();
+  const size_t start = m.journal().lines.size();
+  for (int t = 0; t < 10; ++t) {
+    tifa::Observation obs = w.observe();
+    if (t == 1) w.say(w.object(pi).name, "tifa");
+    if (t == 3) {
+      tifa::Heard h(w.object(pi).x, w.object(pi).y, word, 0.95f);
+      h.said = said;
+      obs.heard.push_back(h);
+    }
+    if (t == 6) {  // the meaning, 3 ticks later (on the headset 2 to 8 s), from where the word came from
+      tifa::Heard h(w.object(pi).x, w.object(pi).y, word, 1.f);
+      h.said = late_said;
+      h.need = late_need;
+      h.late = true;
+      obs.heard.push_back(h);
+    }
+    w.apply(m.tick(obs));
+  }
+  for (size_t k = start; k < m.journal().lines.size(); ++k) r.journal += m.journal().lines[k] + "\n";
+  r.needs = m.needs_heard();
+  r.taken = m.late_needs_taken();
+  r.agreed = m.late_agreed();
+  r.own = m.late_own_words();
+  r.unplaced = m.late_unplaced();
+  r.meanings = m.late_meanings();
+  // The need she took last, as her journal says it ("Ann needs something for a drink"): in this world she knows
+  // nothing for any need yet, so she says so and her lead ends at once.
+  for (size_t k = start; k < m.journal().lines.size(); ++k) {
+    const std::string& l = m.journal().lines[k];
+    const size_t at = l.find(" needs something ");
+    if (at != std::string::npos) r.need = l.substr(at + 17);
+  }
+  r.leading_them = m.leading() != tifa::kNoEntity || r.journal.find("I know of nothing for what") != std::string::npos;
+  return r;
+}
+}  // namespace
+
+TEST(a_meaning_that_comes_after_its_word_is_taken_as_their_need) {
+  // The word gave no need ("what is that" was the phrase her ears heard): the meaning's need is theirs.
+  const LateRun a = late_meaning_run("what is that", "what is that thing where i could get some water", "what is that thing where i could get some water", "for a drink");
+  CHECK_MSG(a.meanings == 1 && a.taken == 1 && a.needs == 1 && a.leading_them && a.need == "for a drink", a.journal);
+  CHECK_MSG(a.journal.find("I understand now: they want something for a drink") != std::string::npos, a.journal);
+  // The word gave that need already (her phrase table): nothing new, said so.
+  const LateRun b = late_meaning_run("where can i wash my hands", "where can i wash my hands please", "where can i wash my hands please", "for washing hands");
+  CHECK_MSG(b.agreed == 1 && b.taken == 0 && b.needs == 1 && b.need == "for washing hands", b.journal);
+  CHECK_MSG(b.journal.find("I understood it so (something for washing hands)") != std::string::npos, b.journal);
+  // Her own phrase, word for word: her table knew it, and another need from the model is let be.
+  const LateRun c = late_meaning_run("i need to sit down", "i need to sit down", "i need to sit down", "for a rest");
+  CHECK_MSG(c.own == 1 && c.taken == 0 && c.needs == 1 && c.need == "for sitting on", c.journal);
+  // A phrase the sentence was only near to ("where can i wash up" for "where can i warm up"): the meaning's need
+  // takes the place of the one she took from it.
+  const LateRun d = late_meaning_run("where can i wash up", "where can i warm up", "where can i warm up", "for warmth");
+  CHECK_MSG(d.taken == 1 && d.needs == 2 && d.need == "for warmth", d.journal);
+  CHECK_MSG(d.journal.find("they want something for warmth, not what I took it for") != std::string::npos, d.journal);
+  // A meaning of a sentence nobody she heard said: let go, said so.
+  const LateRun e = late_meaning_run("what is that", "what is that", "is there anywhere to sit", "for sitting on");
+  CHECK_MSG(e.unplaced == 1 && e.taken == 0 && e.needs == 0, e.journal);
+  CHECK_MSG(e.journal.find("but not who said it: I let it go") != std::string::npos, e.journal);
+  // Understanding off: no meaning is taken.
+  const LateRun f = late_meaning_run("what is that", "what is that thing where i could get some water", "what is that thing where i could get some water", "for a drink", false);
+  CHECK_MSG(f.meanings == 0 && f.taken == 0 && f.needs == 0, f.journal);
+  // The late entry over the wire: written and read back.
+  tifa::Observation o;
+  tifa::Heard h(1.f, 2.f, "what is that");
+  h.said = "x";
+  h.need = "for a drink";
+  h.late = true;
+  o.heard.push_back(h);
+  tifa::Observation back;
+  std::string err;
+  CHECK_MSG(tifa::observation_from_json(tifa::observation_to_json(o), back, err), err);
+  CHECK(back.heard.size() == 1 && back.heard[0].late && back.heard[0].need == "for a drink");
+  tifa::Observation word_only;
+  word_only.heard.push_back(tifa::Heard(1.f, 2.f, "stop"));
+  CHECK(tifa::observation_to_json(word_only).dump().find("late") == std::string::npos);
+}
+
+// q45c: what she learned goes with her memory through a restart. His q45 run: within minutes of the next start 49
+// of her 66 trouble marks were gone ("washing machines for washing hands", 3 times, among them): each mark was
+// stamped with her clock before her clock was read back, so it looked 200,000 ticks old and faded to nothing; the
+// things she put off were "later" from her clock 0, so all of them at once; her battery's drain began again from the
+// text world's, so at every start "not enough charge to go up and come back (100% of the 126% it would take)".
+TEST(what_she_learned_goes_with_her_memory_through_a_restart) {
+  sim::Config cfg;
+  cfg.sight = true;
+  cfg.fov = 90.f;
+  cfg.places_from_sight = true;
+  sim::World w = sim::tower(1, cfg);
+  tifa::Mind m(1, q29_mid(), tifa::Virtues::standard());
+  int phase = 0;
+  for (int t = 0; t < 3000; ++t) {
+    const tifa::Intent it = m.tick(w.observe());
+    if (t >= 300 && (it.act == tifa::Act::Approach || it.act == tifa::Act::ApproachCautiously) && it.target != tifa::kNoEntity) {
+      const float x0 = w.x(), y0 = w.y();
+      w.apply(tifa::Intent{});
+      w.place_tifa(x0 + 0.3f * std::sin(static_cast<float>(++phase)), y0);
+    } else {
+      w.apply(it);
+    }
+  }
+  tifa::json::Value saved = m.to_json();
+  CHECK(saved.has("troubles") && saved["troubles"].size() > 0 && saved["later"].size() > 0);
+  saved.set("clock", 200000.0);  // a memory as old as hers on the headset
+  saved.set("estimates", tifa::json::Value::array().push(0.75).push(0.02).push(1.5));
+  tifa::Mind m2(1, q29_mid(), tifa::Virtues::standard());
+  std::string err;
+  CHECK_MSG(m2.restore(saved, err), err);
+  int kept = 0, rows = 0;
+  for (const auto& row : saved["troubles"].items()) {
+    rows++;
+    const float was = static_cast<float>(row[1].as_number()), now = m2.trouble_weight(row[0].as_string());
+    if (std::fabs(was - now) < 1e-3f) kept++;
+  }
+  CHECK_MSG(rows > 0 && kept == rows, std::to_string(kept) + " of " + std::to_string(rows));
+  int fresh = 0;
+  for (const auto& L : m2.later()) fresh += L.since == 200000 ? 1 : 0;
+  CHECK_MSG(!m2.later().empty() && fresh == static_cast<int>(m2.later().size()), std::to_string(fresh));
+  CHECK(std::fabs(m2.speed_estimate() - 0.75f) < 1e-4f && std::fabs(m2.drain_estimate() - 0.02f) < 1e-5f && std::fabs(m2.home_way_scale() - 1.5f) < 1e-4f);
+  const tifa::json::Value again = m2.to_json();
+  CHECK(again["estimates"].size() == 3 && again.has("nos_judged") && again["troubles"].size() == saved["troubles"].size());
+  // A memory from before q45c starts from the text world's guesses, as before.
+  tifa::json::Value older = tifa::json::Value::object();
+  for (const auto& kv : saved.fields())
+    if (kv.first != "estimates") older.set(kv.first, kv.second);
+  tifa::Mind m3(1, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m3.restore(older, err), err);
+  CHECK(std::fabs(m3.speed_estimate() - 1.f) < 1e-6f && std::fabs(m3.drain_estimate() - 0.3f) < 1e-6f);
+}
+
+// q45c (the user, 15 December: "Fix the judge, drop those no's"): the building judged what she showed by the thing
+// nearest her, and each wrong no barred that thing for that person for good. A memory from before q45c lets go of
+// its no's for washing hands as it is taken up, once; a memory saved since keeps them, and the other no's stay.
+TEST(a_memory_from_before_q45c_lets_go_of_its_nos_for_washing_hands) {
+  sim::Config cfg;
+  cfg.sight = true;
+  sim::World w = sim::building_floor(5, cfg);
+  tifa::Mind m(5, q29_mid(), tifa::Virtues::standard());
+  for (int t = 0; t < 300; ++t) w.apply(m.tick(w.observe()));
+  tifa::EntityId person = tifa::kNoEntity, a = tifa::kNoEntity, b = tifa::kNoEntity;
+  for (const auto& e : m.memory().entities) {
+    if (e.seen == 0) continue;
+    if (e.person && person == tifa::kNoEntity) person = e.id;
+    else if (!e.person && a == tifa::kNoEntity) a = e.id;
+    else if (!e.person && b == tifa::kNoEntity) b = e.id;
+  }
+  CHECK(person != tifa::kNoEntity && a != tifa::kNoEntity && b != tifa::kNoEntity);
+  if (person == tifa::kNoEntity || b == tifa::kNoEntity) return;
+  tifa::json::Value saved = m.to_json();
+  tifa::json::Value nos = tifa::json::Value::array();
+  nos.push(tifa::json::Value::array().push(static_cast<double>(person)).push("wash|clean hand").push(tifa::json::Value::array().push(static_cast<double>(a)).push(static_cast<double>(b))));
+  nos.push(tifa::json::Value::array().push(static_cast<double>(person)).push("drink").push(tifa::json::Value::array().push(static_cast<double>(a))));
+  saved.set("nos", nos);
+  tifa::json::Value before = tifa::json::Value::object();  // as a memory saved before q45c: no "nos_judged"
+  for (const auto& kv : saved.fields())
+    if (kv.first != "nos_judged") before.set(kv.first, kv.second);
+  tifa::Mind m2(5, q29_mid(), tifa::Virtues::standard());
+  std::string err;
+  CHECK_MSG(m2.restore(before, err), err);
+  CHECK(m2.nos_let_go() == 2);
+  const tifa::json::Value kept = m2.to_json()["nos"];
+  CHECK(kept.size() == 1 && kept[0][1].as_string() == "drink");
+  CHECK_MSG(m2.journal().tail(12).find("I let go of the no's I held for washing hands") != std::string::npos, m2.journal().tail(12));
+  // Taken up again (now with "nos_judged"): nothing more let go.
+  tifa::Mind m3(5, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m3.restore(m2.to_json(), err), err);
+  CHECK(m3.nos_let_go() == 0 && m3.to_json()["nos"].size() == 1);
+  // A memory saved since q45c keeps its no's for washing hands.
+  tifa::Mind m4(5, q29_mid(), tifa::Virtues::standard());
+  CHECK_MSG(m4.restore(saved, err), err);
+  CHECK(m4.nos_let_go() == 0 && m4.to_json()["nos"].size() == 2);
+}
+
 // A room that cost her weighs on going into it, not on walks within the room she is in (15 December): the soak's
 // drop world (one room: the stove at (5, 5), a drop between it and her dock in the far corner), threat 0.9, seed 2.
 // A walk to her dock round the stove got her nowhere; with that room's weight on every look around there, she went to

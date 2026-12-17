@@ -1094,19 +1094,35 @@ TEST(live_server) {
 TEST(understanding_turns_a_sentence_into_her_words) {
   const std::vector<std::string> phrases = {"come here", "stop", "careful", "thank you"};
   const std::vector<std::string> needs = {"for sitting on", "for washing hands", "for washing clothes"};
-  const Value form = parse(tifa::advisor::understand_schema(phrases, needs));
-  CHECK(form["properties"]["phrase"]["enum"].size() == 5 && form["properties"]["phrase"]["enum"][4].as_string() == "none");
-  CHECK(form["properties"]["need"]["enum"].size() == 4 && form["properties"]["need"]["enum"][1].as_string() == "for washing hands");
+  const std::vector<std::vector<std::string>> says = {{"sit", "sit down", "a seat"}, {"wash my hands", "wash up"}, {}};
+  // q45c: the form asks first whether they want anything at all (its properties are written in the order their
+  // names sort in: asks, need, negated, thing); her phrases are not in it.
+  const std::string schema = tifa::advisor::understand_schema(phrases, needs);
+  const Value form = parse(schema);
+  CHECK(form["properties"]["asks"]["type"].as_string() == "boolean" && !form["properties"].has("phrase"));
+  CHECK(form["properties"]["need"]["enum"].size() == 4 && form["properties"]["need"]["enum"][1].as_string() == "for washing hands" &&
+        form["properties"]["need"]["enum"][3].as_string() == "none");
   CHECK(form["required"].size() == 4 && !form["additionalProperties"].as_bool());
+  CHECK(schema.find("\"asks\"") < schema.find("\"need\"") && schema.find("\"need\"") < schema.find("\"negated\"") &&
+        schema.find("\"negated\"") < schema.find("\"thing\""));
+  CHECK(schema.find("come here") == std::string::npos);
+  // The instructions list her needs, each with the ways it is said, and examples only with needs she has.
+  const std::string ins = tifa::advisor::understand_instructions(needs, says);
+  CHECK_MSG(ins.find("- for sitting on: sit, sit down, a seat\n") != std::string::npos && ins.find("- for washing hands: wash my hands, wash up\n") != std::string::npos &&
+                ins.find("- for washing clothes\n") != std::string::npos,
+            ins);
+  CHECK_MSG(ins.find("\"my hands are all sticky\" gives {\"asks\":true,\"need\":\"for washing hands\",\"negated\":false,\"thing\":\"hands\"}") != std::string::npos, ins);
+  CHECK_MSG(ins.find("could really use a coffee") == std::string::npos, ins);  // "for coffee" is none of these needs
+  CHECK(ins.find("thanks a lot") != std::string::npos && ins.find("don't open that door") != std::string::npos);
   FakeServer server;
   Canned card;
-  card.body = answer_content("{\"phrase\":\"none\",\"need\":\"for washing hands\",\"thing\":\"\",\"negated\":false}");
+  card.body = answer_content("{\"asks\":true,\"need\":\"for washing hands\",\"negated\":false,\"thing\":\"hands\"}");
   card.delay_ms = 50;
   server.script({card});
   Options o = tifa::advisor::understand_options("127.0.0.1", server.port());
-  CHECK(o.suggestions == 1 && o.reason_chars == 0 && o.answer_ms <= 10000);
+  CHECK(o.suggestions == 1 && o.reason_chars == 0 && o.answer_ms >= 45000);  // q45c: long enough to read the card once, cold
   Advisor adv(o);
-  const std::uint64_t id = adv.ask(tifa::advisor::understand_context("where can I wash my hands", phrases, needs));
+  const std::uint64_t id = adv.ask(tifa::advisor::understand_context("where can I wash my hands", phrases, needs, says));
   CHECK(id != 0);
   const auto got = gather(adv, 1, 6000);
   CHECK(got.size() == 1);
@@ -1114,28 +1130,42 @@ TEST(understanding_turns_a_sentence_into_her_words) {
     tifa::advisor::Meaning m;
     std::string err;
     CHECK_MSG(tifa::advisor::parse_meaning(got[0].answer, phrases, needs, m, err), err);
-    CHECK(m.phrase.empty() && m.need == "for washing hands" && m.thing.empty() && !m.negated);
+    CHECK(m.asks && m.phrase.empty() && m.need == "for washing hands" && m.thing == "hands" && !m.negated);
   }
   const auto seen = server.seen();
   CHECK(seen.size() == 1);
-  if (seen.size() == 1) CHECK_MSG(has(user_of(seen[0].body), "where can I wash my hands"), user_of(seen[0].body));
-  // "don't touch the oven": a phrase, a thing and a not; and an answer off her lists (a server with no grammar)
-  // keeps only what is hers.
+  if (seen.size() == 1) {
+    CHECK_MSG(has(user_of(seen[0].body), "where can I wash my hands"), user_of(seen[0].body));
+    CHECK_MSG(has(seen[0].body, "for sitting on: sit, sit down, a seat") && has(seen[0].body, "\"asks\""), seen[0].body.substr(0, 400));
+  }
+  // A need with asks false is no need ("thank you so much": the first card said for food); "don't touch the oven":
+  // a thing and a not; an answer off her lists (a server with no grammar) keeps only what is hers; the first card's
+  // answer (no asks) is read as before.
   tifa::advisor::Meaning m;
   std::string err;
-  CHECK(tifa::advisor::parse_meaning("{\"phrase\":\"careful\",\"need\":\"none\",\"thing\":\"the oven\",\"negated\":true}", phrases, needs, m, err));
-  CHECK(m.phrase == "careful" && m.need.empty() && m.thing == "the oven" && m.negated);
-  CHECK(tifa::advisor::parse_meaning("{\"phrase\":\"dance\",\"need\":\"for flying\",\"thing\":\"\",\"negated\":false}", phrases, needs, m, err));
-  CHECK(m.phrase.empty() && m.need.empty());
+  CHECK(tifa::advisor::parse_meaning("{\"asks\":false,\"need\":\"for sitting on\",\"negated\":false,\"thing\":\"\"}", phrases, needs, m, err));
+  CHECK(!m.asks && m.need.empty());
+  CHECK(tifa::advisor::parse_meaning("{\"asks\":false,\"need\":\"none\",\"negated\":true,\"thing\":\"the oven\"}", phrases, needs, m, err));
+  CHECK(m.need.empty() && m.thing == "the oven" && m.negated);
+  CHECK(tifa::advisor::parse_meaning("{\"asks\":true,\"need\":\"for flying\",\"negated\":false,\"thing\":\"\"}", phrases, needs, m, err));
+  CHECK(m.asks && m.need.empty());
+  CHECK(tifa::advisor::parse_meaning("{\"phrase\":\"careful\",\"need\":\"for sitting on\",\"thing\":\"\",\"negated\":false}", phrases, needs, m, err));
+  CHECK(m.asks && m.phrase == "careful" && m.need == "for sitting on");
   CHECK(!tifa::advisor::parse_meaning("not json", phrases, needs, m, err) && !err.empty());
-  // The C API gives the same, for the headset.
+  // The C API gives the same, for the headset: her needs as words, or with the ways each is said.
   const Value c = parse(tifa_advisor_understand_context("sit down please", "[\"stop\"]", "[\"for sitting on\"]"));
-  CHECK(c["question"].as_string() == "The person said: \"sit down please\"" && !c["schema"].as_string().empty());
-  const Value r = parse(tifa_advisor_parse_meaning("{\"phrase\":\"none\",\"need\":\"for sitting on\",\"thing\":\"\",\"negated\":false}", "[\"stop\"]",
-                                                   "[\"for sitting on\"]"));
-  CHECK(r["ok"].as_bool() && r["need"].as_string() == "for sitting on");
+  CHECK(c["question"].as_string() == "The person said: \"sit down please\"" && !c["schema"].as_string().empty() &&
+        c["schema"].as_string().find("stop") == std::string::npos);
+  const Value c2 = parse(tifa_advisor_understand_context("sit down please", "[]", "[{\"need\":\"for sitting on\",\"says\":[\"sit\",\"a seat\"]},\"for a rest\"]"));
+  CHECK_MSG(c2["instructions"].as_string().find("- for sitting on: sit, a seat\n- for a rest\n") != std::string::npos, c2["instructions"].as_string());
+  CHECK(parse(c2["schema"].as_string())["properties"]["need"]["enum"].size() == 3);
+  const Value r = parse(tifa_advisor_parse_meaning("{\"asks\":true,\"need\":\"for sitting on\",\"negated\":false,\"thing\":\"\"}", "[]",
+                                                   "[{\"need\":\"for sitting on\",\"says\":[\"sit\"]}]"));
+  CHECK(r["ok"].as_bool() && r["need"].as_string() == "for sitting on" && r["asks"].as_bool());
+  const Value r2 = parse(tifa_advisor_parse_meaning("{\"asks\":false,\"need\":\"for sitting on\",\"negated\":false,\"thing\":\"\"}", "[]", "[\"for sitting on\"]"));
+  CHECK(r2["ok"].as_bool() && r2["need"].as_string().empty() && !r2["asks"].as_bool());
   // The understanding server's options as the headset makes its advisor from them: understand_options, as JSON
-  // that tifa_advisor_create takes.
+  // that tifa_advisor_create takes (TifaUnderstand adds the key or key_file to it, as TifaAdvisor has them).
   const Value uo = parse(tifa_advisor_understand_options("", 0));
   CHECK(uo["host"].as_string() == "192.168.0.7" && uo["port"].as_number() == 8083 && uo["suggestions"].as_number() == 1 && uo["reason_chars"].as_number() == 0);
   const Value uo2 = parse(tifa_advisor_understand_options("10.0.0.9", 9000));
@@ -1143,6 +1173,11 @@ TEST(understanding_turns_a_sentence_into_her_words) {
   tifa_advisor* made = tifa_advisor_create(tifa_advisor_understand_options("127.0.0.1", 9));
   CHECK_MSG(made != nullptr, tifa_advisor_last_error());
   if (made != nullptr) tifa_advisor_destroy(made);
+  Value keyed = parse(tifa_advisor_understand_options("127.0.0.1", 9));
+  keyed.set("key", "abc123");
+  tifa_advisor* made2 = tifa_advisor_create(keyed.dump().c_str());
+  CHECK_MSG(made2 != nullptr, tifa_advisor_last_error());
+  if (made2 != nullptr) tifa_advisor_destroy(made2);
 }
 
 int main() {

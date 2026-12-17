@@ -104,8 +104,10 @@ TIFA_ADVISOR_API void tifa_advisor_destroy(tifa_advisor* h);
 
 // Quest 29, understanding (advisor/understand.h): the situation that asks a small model what one sentence means in
 // her words (a card: give it to tifa_advisor_ask on an advisor made with the understanding server's options, port
-// 8083), and the meaning read out of the card's answer: {"ok", "phrase", "need", "thing", "negated", "error"}.
-// phrases_json and needs_json: JSON arrays of strings (her phrases; tifa_need_words_json from the bridge).
+// 8083), and the meaning read out of the card's answer: {"ok", "phrase", "need", "thing", "negated", "asks", "error"}.
+// phrases_json: a JSON array of strings (since q45c not in the card: "[]" will do). needs_json: a JSON array of her
+// needs' words (tifa_need_words_json from the bridge) or, since q45c, of {"need", "says"} objects, each need with the
+// ways it is said (tifa_need_cues_json), which the card lists.
 TIFA_ADVISOR_API const char* tifa_advisor_understand_context(const char* sentence, const char* phrases_json, const char* needs_json);
 TIFA_ADVISOR_API const char* tifa_advisor_parse_meaning(const char* answer, const char* phrases_json, const char* needs_json);
 // The options for the understanding server (understand_options), as JSON for tifa_advisor_create: host (NULL or

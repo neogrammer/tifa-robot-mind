@@ -136,6 +136,7 @@ json::Value observation_to_json(const Observation& obs) {
     if (!h.need.empty()) jh.set("need", h.need);
     if (!h.thing.empty()) jh.set("thing", h.thing);
     if (h.negated) jh.set("negated", true);
+    if (h.late) jh.set("late", true);  // q45c: the meaning of a word that went before
     heard.push(jh);
   }
   v.set("heard", heard);
@@ -374,6 +375,7 @@ bool observation_from_json(const json::Value& v, Observation& out, std::string& 
     h.need = jh["need"].as_string();
     h.thing = jh["thing"].as_string();
     h.negated = jh["negated"].as_bool();
+    h.late = jh["late"].as_bool();  // q45c (absent: a word, as before)
     out.heard.push_back(h);
   }
   const auto& body = v["body"];

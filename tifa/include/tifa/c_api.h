@@ -44,6 +44,9 @@ TIFA_API const char* tifa_bridge_last_error(void);
 TIFA_API const char* tifa_need_words_json(void);
 // Quest 29: the phrases she knows, as a JSON array of strings (the understanding server's other list).
 TIFA_API const char* tifa_phrases_json(void);
+// q45c: the needs she knows with a few of the ways each is said, as a JSON array of {"need": "for sitting on",
+// "says": ["sit", "sit down", "a seat"]} (the understanding server's card lists them so).
+TIFA_API const char* tifa_need_cues_json(void);
 
 // One line from the world, one line back, exactly the wire's: an observation
 // gets her intent (with feelings, mood, causes, "journal" lines since the

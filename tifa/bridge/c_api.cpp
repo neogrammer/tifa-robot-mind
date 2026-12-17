@@ -15,7 +15,7 @@ struct tifa_bridge {
 
 namespace {
 std::string g_last_error;
-const char* kVersion = "tifa 29 (T.I.F.A. q45, 15 December 2026: her advisor, her eyes' matcher, Wikipedia in her sleep; following until released, calls gone to all the way; needs answered, near shown, far led; her hand that holds, doors and light switches; her advisor's slow lane, her waits for an answer from when her voice ends; her reflection lane, a door filed by her eyes; stairs that get her nowhere let be, and called the stairs; her weighted choice by dice of her own; one person, one record, an end to a need nobody can be found for; who and where she cannot get to, let be; her copies of the stairs made one, a face kept through gaps, strangers who fade, a no remembered, longer waits for things, a door kept to while she leads; two people at one spot, a voice by where it came from, a no to the right ask, a steady lead, still things still, a read name doubted; a way home, a watch on every walk, a battery budget, attention until they say what they want, understanding a sentence, her trouble memory)";
+const char* kVersion = "tifa 29 (T.I.F.A. q45c, 15 December 2026: her advisor, her eyes' matcher, Wikipedia in her sleep; following until released, calls gone to all the way; needs answered, near shown, far led; her hand that holds, doors and light switches; her advisor's slow lane, her waits for an answer from when her voice ends; her reflection lane, a door filed by her eyes; stairs that get her nowhere let be, and called the stairs; her weighted choice by dice of her own; one person, one record, an end to a need nobody can be found for; who and where she cannot get to, let be; her copies of the stairs made one, a face kept through gaps, strangers who fade, a no remembered, longer waits for things, a door kept to while she leads; two people at one spot, a voice by where it came from, a no to the right ask, a steady lead, still things still, a read name doubted; a way home, a watch on every walk, a battery budget, attention until they say what they want, understanding a sentence, her trouble memory; the meaning after the word, her trouble memory kept through a restart)";
 }  // namespace
 
 extern "C" {
@@ -30,6 +30,24 @@ const char* tifa_need_words_json(void) {
   if (out.empty()) {
     tifa::json::Value a = tifa::json::Value::array();
     for (const auto& w : tifa::need_words_all()) a.push(w);
+    out = a.dump();
+  }
+  return out.c_str();
+}
+
+// q45c: the needs she knows with a few of the ways each is said, as a JSON array of {"need", "says"} (the
+// understanding server's card lists them so).
+const char* tifa_need_cues_json(void) {
+  static std::string out;
+  if (out.empty()) {
+    tifa::json::Value a = tifa::json::Value::array();
+    for (const auto& c : tifa::need_cues_all()) {
+      tifa::json::Value ways = tifa::json::Value::array();
+      for (const auto& w : c.says) ways.push(w);
+      tifa::json::Value o = tifa::json::Value::object();
+      o.set("need", c.words).set("says", ways);
+      a.push(o);
+    }
     out = a.dump();
   }
   return out.c_str();

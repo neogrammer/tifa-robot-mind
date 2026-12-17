@@ -765,6 +765,12 @@ json::Value Mind::to_json() const {
     }
     v.set("nos", no);
   }
+  // q45c: her no's were judged since the building's people answered what she showed (a memory without this lets go
+  // of its no's for washing hands as it is taken up, once).
+  v.set("nos_judged", true);
+  // q45c: how fast she goes and how fast her battery runs down, as she has learned them (the battery budget works
+  // from them; a memory without them starts from the text world's, as before).
+  v.set("estimates", json::Value::array().push(static_cast<double>(speed_est_)).push(static_cast<double>(drain_est_)).push(static_cast<double>(home_way_scale_)));
   // Quest 29: her trouble memory, what her failures taught her (written only when there is any). Each mark's weight
   // is saved as it stands now, faded, and starts fading again from her clock when taken up.
   if (!troubles_.empty()) {
@@ -1000,13 +1006,32 @@ bool Mind::restore(const json::Value& v, std::string& err) {
     m.weight = static_cast<float>(row[1].as_number());
     m.times = static_cast<int>(row[2].as_number());
     m.goods = static_cast<int>(row[3].as_number());
-    m.last = clock_;
+    m.last = static_cast<Tick>(v["clock"].as_number());  // q45c: from her clock as saved (clock_ is read below: was 0 here)
     troubles_[row[0].as_string()] = m;
   }
   nos_.clear();  // Quest 27
   for (const auto& row : v["nos"].items()) {
     auto& things = nos_[{static_cast<EntityId>(row[0].as_number()), row[1].as_string()}];
     for (const auto& t : row[2].items()) things.insert(static_cast<EntityId>(t.as_number()));
+  }
+  // q45c (the user, 15 December: "Fix the judge, drop those no's"): until q45c the building's people answered what she
+  // showed by the thing nearest her, not the thing she showed, and every wrong no barred that thing for that person
+  // for good (after his q45 run the sinks, for washing hands, of all four who had asked her). A memory from before it
+  // lets go of its no's for washing hands, once, as it is taken up (said below, after she wakes).
+  std::vector<std::pair<EntityId, std::set<EntityId>>> nos_let_go;
+  if (!v.has("nos_judged"))
+    for (auto it = nos_.begin(); it != nos_.end();) {
+      if (it->first.second == "wash|clean hand") {
+        nos_let_go.emplace_back(it->first.first, it->second);
+        it = nos_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  if (v["estimates"].size() == 3) {  // q45c
+    speed_est_ = static_cast<float>(v["estimates"][0].as_number(speed_est_));
+    drain_est_ = static_cast<float>(v["estimates"][1].as_number(drain_est_));
+    home_way_scale_ = static_cast<float>(v["estimates"][2].as_number(home_way_scale_));
   }
   for (int r = 0; r < 3; ++r) unasked_[r] = static_cast<int>(v["unasked"][static_cast<size_t>(r)].as_number());
   for (int r = 0; r < 4; ++r) hearing_[r] = static_cast<int>(v["hearing"][static_cast<size_t>(r)].as_number());
@@ -1034,7 +1059,7 @@ bool Mind::restore(const json::Value& v, std::string& err) {
     L.what = jl["what"].as_string();
     L.when = static_cast<Tick>(jl["when"].as_number());
     L.key = jl["key"].as_string();
-    L.since = clock_;  // woken with it on the list: "later" counts from now
+    L.since = static_cast<Tick>(v["clock"].as_number());  // woken with it on the list: "later" counts from now (q45c: her saved clock; clock_ is read below)
     if (L.thing != kNoEntity && L.thing >= static_cast<EntityId>(mem_.entities.size())) continue;
     if (later_keys_.insert(L.key).second) later_.push_back(L);
   }
@@ -1184,6 +1209,19 @@ bool Mind::restore(const json::Value& v, std::string& err) {
   apply_lifestyle_tunings();
   journal_.log(now_, "woke from a saved memory: " + std::to_string(mem_.entities.size()) + " things, " +
                          std::to_string(mem_.experiences.size()) + " experiences");
+  if (!nos_let_go.empty()) {  // q45c
+    std::string list;
+    size_t n = 0;
+    for (const auto& kv : nos_let_go) {
+      std::string things;
+      for (const EntityId t : kv.second) things += (things.empty() ? "" : " and ") + mem_.name_of(t);
+      list += (list.empty() ? "" : "; ") + mem_.name_of(kv.first) + ": " + things;
+      n += kv.second.size();
+    }
+    nos_let_go_ += static_cast<int>(n);
+    journal_.log(now_, "taking up my memory, I let go of the no's I held for washing hands (" + list +
+                           "): they were answers about something else, not about what I showed them");
+  }
   // Quest 17: a memory from before she knew kinds holds one thing many times
   // over (her one dock twelve times on 16 November). Gone over once, here.
   // Quest 28 (the user, 27 November: "Copies of other still things"): a memory from before she counted a thing's

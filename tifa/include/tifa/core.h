@@ -109,6 +109,11 @@ struct Heard {
   std::string need;
   std::string thing;
   bool negated = false;
+  // q45c (15 December, after his q45 run: a word held 3 s for a meaning that took 3 to 8 s): the body does not hold a
+  // word for its meaning. The word goes at once with `said`; when the meaning comes, it comes as a heard entry of its
+  // own with `late` set, the same `word` and `said`, and `need`, `thing`, `negated`: not a new word, the meaning of
+  // that one (Mind::take_late_meaning). False, as everywhere before: a word.
+  bool late = false;
 };
 
 // A sound that is not words (iteration 13): a noise her ears picked up, with

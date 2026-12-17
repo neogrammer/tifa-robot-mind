@@ -1393,3 +1393,26 @@ Nothing new in an observation or a reply. One option (the JSON a mind is made wi
 Nothing new in an observation or a reply. Two options (the JSON a mind is made with, and the bridge program's flags): `"soft_choice": true` (`--soft-choice`): her weighted, biased but random choice (`Mind::set_soft_choice(true)`), off unless said. With it, when a decision is made her dice are thrown once over every option worth doing, each with its share by how much it weighs, so she mostly takes what weighs most and sometimes another; never while someone is in serious need, in an emergency, with her battery low, or with an act of help, a person's word to her, something to back away from or her dock among what is worth doing (the README's Quest 25 has the whole of it). `"soft_warmth": 1.0` (`--soft-warmth 1.0`; a number is wanted): how warm her choice runs, as a share of the usual (`Mind::set_soft_scale`; 0 takes what weighs most every time); read only with `"soft_choice"`. Her journal names a throw that fell on another option than the one that weighed most (`of 5 things worth doing my dice took ... (19 in 100), not what weighed most: ... (52 in 100)`), and a reply's `"causes"` names chance, as it does for a coin. Without the option: the mind as it was, tick for tick (her dice are their own, and nothing is drawn from her older random stream). The Unity client sends both from Weighted Choice (on) and Choice Warmth (1) on `TifaClient`.
 
 Her eyes' matcher in her own head (the same day) changes nothing on the wire: `"matcher": true` and a look in `"looks"` are as they were (the q31 section), whichever matcher made the look.
+
+## A sentence's meaning on a heard word (15 December 2026, q45 and q45c)
+
+A heard word may carry what a small language model made of the whole sentence it came in (the ears' free
+recognizer's `check`; `advisor/understand.h`), each field only when there is one: `"said"` (the sentence),
+`"need"` (one of the needs she knows, by its words, e.g. `"for washing hands"`), `"thing"` (a thing it names) and
+`"negated": true` (they said not to). A `need` is taken as that need of the speaker, before her phrase table's guess
+(`Mind::set_understood`, on). Absent, as before: her phrase table only.
+
+**q45c**: the body does not hold a word for its meaning (it held one 3 s on q45, and the model takes 2 to 8 s). The
+word goes at once with `"said"`; the meaning comes later as a heard entry of its own with `"late": true`, the same
+`"word"`, `"said"`, `"x"` and `"y"`, and `"need"`, `"thing"`, `"negated"`:
+
+```
+"heard": [{"x": 4.0, "y": 4.0, "word": "where can i wash up", "said": "where can i warm up", "need": "for warmth", "late": true}]
+```
+
+It is not a new word. Its need is taken as the need of whoever said the word (as she took it), unless the word gave
+that need already (`I understood it so (something for warmth)`), or the sentence was her own phrase word for word
+(her table knew it); a need she took from a phrase the sentence was only near to gives way to it (`Ann said "where
+can i warm up": I understand now: they want something for warmth, not what I took it for`). A word still waiting for
+her to see who said it takes its meaning along. A meaning of a sentence nobody she heard said is let go (`I
+understand now that someone wanted something for warmth ("..."), but not who said it: I let it go`). Kept 75 ticks.

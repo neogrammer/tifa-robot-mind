@@ -444,16 +444,25 @@ public class TifaAskers : MonoBehaviour
         }
     }
 
-    // Is it really for what they asked? Judged as the text world's visitor judges (tools/probes/handprobe.cpp): what
-    // she shows is by her, the nearest thing within 3 m of her; what she brought is by them, the nearest within 1.5 m
-    // of them; a door, a switch, her dock and people are no answer to a need; and the thing is what it really is (its
-    // own name in the building), whatever she calls it.
+    // Is it really for what they asked? What she brought is by them, the nearest thing within 1.5 m of them. q45c (the
+    // user, 15 December: "Fix the judge"): what she shows is the thing she walked up to, the nearest within 1.5 m of
+    // where she last walked up to, when that walk was since they asked and she stands within 3 m of it; else (it was
+    // within her reach: no walk), as before, the nearest thing within 3 m of her. (Until q45c it was always the nearest to her, so a plant beside a sink she showed got a
+    // "no", and her mind kept that no for good: after his q45 run no sink was shown for washing hands to anyone who had
+    // asked her before.) A door, a switch, her dock and people are no answer to a need; and the thing is what it
+    // really is (its own name in the building), whatever she calls it.
     bool Fits()
     {
         shown = "nothing";
         if (need == null || states == null || states.tifa == null) return false;
         Vector3 from = brought && who != null ? who.transform.position : states.tifa.position;
         float best = brought ? 1.5f : 3f;
+        if (!brought && client != null && client.LastApproach(out var walkedTo, out var ago) && Time.time - ago >= askedAt &&
+            Vector2.Distance(new Vector2(walkedTo.x, walkedTo.z), new Vector2(from.x, from.z)) <= 3f)
+        {
+            from = walkedTo;
+            best = 1.5f;
+        }
         TifaEntity nearest = null;
         foreach (var e in TifaEntity.All)
         {

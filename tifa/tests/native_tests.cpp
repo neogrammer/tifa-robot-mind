@@ -543,6 +543,20 @@ TEST(the_phrases_and_needs_she_knows_reach_the_headset_as_lists) {
   bool come = false;
   for (const auto& x : ph.items()) come = come || x.as_string() == "come here";
   CHECK(come);
+  // q45c: her needs with a few of the ways each is said (the understanding card lists them so), in the same order as
+  // their words, each from her own table.
+  tifa::json::Value cues;
+  CHECK(tifa::json::Value::parse(tifa_need_cues_json(), cues, err) && cues.is_array() && cues.size() == nd.size());
+  bool all = cues.size() == nd.size();
+  for (size_t i = 0; all && i < cues.size(); ++i)
+    all = cues[i]["need"].as_string() == nd[i].as_string() && cues[i]["says"].size() >= 1 && cues[i]["says"].size() <= 4;
+  CHECK(all);
+  bool wash = false;
+  for (const auto& c : cues.items())
+    if (c["need"].as_string() == "for washing hands")
+      for (const auto& w : c["says"].items()) wash = wash || w.as_string() == "wash my hands";
+  CHECK(wash);
+  CHECK(tifa::need_words_of("wash|clean hand") == "for washing hands" && tifa::need_words_of("flying").empty());
 }
 
 int main() {

@@ -32,6 +32,7 @@ public static class TifaNative
     // Quest 29: the phrases and needs she knows, for the understanding server's lists.
     [DllImport(Lib, EntryPoint = "tifa_phrases_json")] static extern IntPtr PhrasesJson_();
     [DllImport(Lib, EntryPoint = "tifa_need_words_json")] static extern IntPtr NeedWordsJson_();
+    [DllImport(Lib, EntryPoint = "tifa_need_cues_json")] static extern IntPtr NeedCuesJson_();  // q45c
 
     static byte[] Utf8(string s) => Encoding.UTF8.GetBytes((s ?? "") + "\0");
 
@@ -84,5 +85,13 @@ public static class TifaNative
     {
         try { return FromUtf8(NeedWordsJson_()); }
         catch (Exception) { return "[]"; }
+    }
+
+    /// q45c: the needs she knows with a few of the ways each is said, a JSON array of {"need", "says"} (the
+    /// understanding card lists them so); her needs' words alone from a library older than q45c.
+    public static string NeedCuesJson()
+    {
+        try { return FromUtf8(NeedCuesJson_()); }
+        catch (Exception) { return NeedWordsJson(); }
     }
 }

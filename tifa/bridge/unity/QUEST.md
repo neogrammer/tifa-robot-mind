@@ -770,15 +770,28 @@ leading someone slower than her, fewer `has fallen behind: I wait for them` and 
 calling it ..., but I am not sure of it now` after a no for a name she read; no ask on the wrist while she is asleep
 on her dock; the six need lines at the top of the say page.
 
-## Understanding a sentence (Quest 29, q45)
+## Understanding a sentence (Quest 29, q45; q45c)
 
 `TifaUnderstand.cs` (added beside TifaClient when TifaClient's **Understand Sentences** is ticked and a TifaAdvisor
 is there): the sentence the ears' second recognizer heard (`check`) goes to the small model on the Pi
-(`tifa-understand`, port 8083, set up by `advisor/understand-setup.sh`), which answers only in her format: one of her
-phrases or none, one of her needs or none, a thing named, and whether they said not to. Once the server has answered
-and while it answers, a heard word waits up to **Hold Seconds** (3) for its sentence's meaning and goes to her with
-`said`, `need`, `thing` and `negated`; otherwise at once with `said` alone, as before. "stop" never waits. The lists
-come from the mind's library (`tifa_phrases_json`, `tifa_need_words_json`), the options and the card from the
-advisor's (`tifa_advisor_understand_options`, `_context`, `tifa_advisor_parse_meaning`). Read-only on the component:
-asked, answered, needs made out, late, failed, the last sentence and its meaning; on TifaClient, words understood and
-words not waited for.
+(`tifa-understand`, port 8083, set up by `advisor/understand-setup.sh`), which answers only in her format.
+
+**q45c** (15 December, after his q45 run): no word waits for its meaning. The word goes to her at once with its
+sentence (`said`); the meaning follows when it comes, as a heard entry of its own (`"late": true`, PROTOCOL.md), and
+her mind takes its need unless her own words already gave it. A meaning that has not come in **Max Wait Seconds**
+(10) is let go. The card asks first whether they want something at all (`asks`), lists her 24 needs each with a few
+of the ways it is said (`tifa_need_cues_json` from the mind's library), gives a few examples, and has no phrase list
+(her ears give the phrase). It is asked with tifa-llm's key, as TifaAdvisor has it (q45 sent none: every request
+would have been refused). The model is **Qwen2.5 3B Instruct** since q45c (on the Pi, 66 sentences: the 1.5B made up
+needs for 4 of 34 that ask nothing, the 3B for 1, one of her own phrases; about 5 s a sentence, and about 30 s to read
+the card the first time after the server starts, which TifaUnderstand's advisor waits for). "stop" is never asked
+about. Read-only on the component: asked, answered, needs made out, late, failed, the last sentence and its meaning;
+on TifaClient, meanings sent, meanings without a need, meanings not come. Lines in the log: `Tifa understand:
+"<sentence>" means asks need for washing hands (5.1 s)` and `Tifa understand: the meaning of "<sentence>" goes to
+her after its word (5.2 s)`.
+
+**The building's asks (q45c, the user: "Fix the judge, drop those no's")**: TifaAskers judges what she shows by the
+thing she walked up to (the nearest within 1.5 m of where she last walked up to, when that walk was since they asked
+and she stands within 3 m of it; a thing within her reach, with no walk, as before), not the nearest thing to her: a plant beside the sink she showed got a "no" before,
+and her mind kept it for good. Her memory from before q45c lets go of its no's for washing hands as she takes it up,
+once (`taking up my memory, I let go of the no's I held for washing hands (...)`).

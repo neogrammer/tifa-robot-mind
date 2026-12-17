@@ -69,6 +69,15 @@ NeedSaid need_said(const std::string& heard);
 // need of those words (empty when there is none).
 std::vector<std::string> need_words_all();
 NeedSaid need_by_words(const std::string& words);
+// q45c (15 December, after his q45 run): the needs she knows with a few of the ways each is said, from her table
+// ("for sitting on": "sit", "sit down", "a seat"), for the understanding server's card; and a need's words by what it
+// is for ("wash|clean hand": "for washing hands"; empty when it is none of hers).
+struct NeedCue {
+  std::string words;
+  std::vector<std::string> says;
+};
+std::vector<NeedCue> need_cues_all();
+std::string need_words_of(const std::string& about);
 // How well a need's `about` fits what a page says things are for, 0 to 1:
 // the share of its groups with a word of the page that starts with one of
 // the group's ways ("sit|seat" and "sitting on": 1; "wash|clean hand" and

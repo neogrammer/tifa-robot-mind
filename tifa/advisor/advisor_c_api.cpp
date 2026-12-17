@@ -231,6 +231,29 @@ static std::vector<std::string> strings_of(const char* list_json) {
   return out;
 }
 
+// q45c: her needs, as words alone (["for sitting on", ...], tifa_need_words_json) or with the ways each is said
+// ([{"need": "for sitting on", "says": ["sit", "sit down", "a seat"]}, ...], tifa_need_cues_json).
+static std::vector<std::string> needs_of(const char* list_json, std::vector<std::vector<std::string>>* says = nullptr) {
+  std::vector<std::string> out;
+  Value v;
+  std::string err;
+  if (list_json == nullptr || !Value::parse(list_json, v, err)) return out;
+  for (const auto& x : v.items()) {
+    std::vector<std::string> ways;
+    if (x.is_string()) {
+      out.push_back(x.as_string());
+    } else if (x.is_object() && x["need"].is_string() && !x["need"].as_string().empty()) {
+      out.push_back(x["need"].as_string());
+      for (const auto& w : x["says"].items())
+        if (w.is_string()) ways.push_back(w.as_string());
+    } else {
+      continue;
+    }
+    if (says != nullptr) says->push_back(ways);
+  }
+  return out;
+}
+
 extern "C" {
 
 const char* tifa_advisor_version(void) { return kVersion; }
@@ -300,8 +323,9 @@ void tifa_advisor_destroy(tifa_advisor* h) { delete h; }
 
 const char* tifa_advisor_understand_context(const char* sentence, const char* phrases_json, const char* needs_json) {
   static thread_local std::string out;
-  const tifa::advisor::Context c =
-      tifa::advisor::understand_context(sentence ? sentence : "", strings_of(phrases_json), strings_of(needs_json));
+  std::vector<std::vector<std::string>> says;
+  const std::vector<std::string> needs = needs_of(needs_json, &says);
+  const tifa::advisor::Context c = tifa::advisor::understand_context(sentence ? sentence : "", strings_of(phrases_json), needs, says);
   Value v = Value::object();
   v.set("schema", c.schema).set("instructions", c.instructions).set("question", c.question);
   out = v.dump();
@@ -313,8 +337,8 @@ const char* tifa_advisor_parse_meaning(const char* answer, const char* phrases_j
   tifa::advisor::Meaning m;
   std::string err;
   Value v = Value::object();
-  const bool ok = tifa::advisor::parse_meaning(answer ? answer : "", strings_of(phrases_json), strings_of(needs_json), m, err);
-  v.set("ok", ok).set("phrase", m.phrase).set("need", m.need).set("thing", m.thing).set("negated", m.negated).set("error", err);
+  const bool ok = tifa::advisor::parse_meaning(answer ? answer : "", strings_of(phrases_json), needs_of(needs_json), m, err);
+  v.set("ok", ok).set("phrase", m.phrase).set("need", m.need).set("thing", m.thing).set("negated", m.negated).set("asks", m.asks).set("error", err);
   out = v.dump();
   return out.c_str();
 }

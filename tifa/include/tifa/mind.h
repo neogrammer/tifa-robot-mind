@@ -681,6 +681,7 @@ class Mind {
   bool needs_answered() const { return needs_answered_; }
   EntityId leading() const { return lead_.who; }      // whose need she is seeing to
   EntityId leading_to() const { return lead_.thing; }  // the thing she takes them to (none: looking for one)
+  const std::string& leading_need() const { return lead_.need.words; }  // q45c: what for, in her words ("for washing hands")
   bool lead_far() const { return lead_.led; }  // (not `far`: a Windows header makes that word nothing)
   int needs_heard() const { return needs_heard_; }          // needs taken up (this run)
   int needs_shown() const { return needs_shown_; }          // a thing near: gone to and shown
@@ -1555,6 +1556,18 @@ class Mind {
   // the needs she knows (Heard::need) is taken as that need, before her phrase table's guess.
   void set_understood(bool on) { understood_on_ = on; }
   int understood() const { return understood_; }
+  // q45c (15 December, after his q45 run): the meaning of a sentence comes after its word (Heard::late), since the
+  // body no longer holds a word for it. A meaning with a need is taken as that need of whoever said the word, unless
+  // she took that need from it already, or the sentence was one of her own phrases word for word (her table knew it:
+  // the model has nothing to add there); a need she took from a phrase the sentence was only near to gives way to
+  // it. A word still waiting for her to see who said it takes its meaning along. Under `set_understood` too.
+  int late_meanings() const { return late_meanings_; }          // late meanings with a need, come to her
+  int late_needs_taken() const { return late_needs_taken_; }    // of those, taken as a need (a new one, or in place of hers)
+  int late_agreed() const { return late_agreed_; }              // of those, the need she had taken from the word already
+  int late_own_words() const { return late_own_words_; }        // of those, let be: the sentence was her own phrase
+  int late_unplaced() const { return late_unplaced_; }          // of those, let go: she could not tell whose it was
+  // q45c: no's for washing hands let go as a memory from before q45c was taken up (the building's old judge).
+  int nos_let_go() const { return nos_let_go_; }
   // Quest 29, the progress watcher (`set_progress_watch`, on): every walk she sets out on (to a thing, a person, a
   // spot, to fetch someone; not following or leading, whose own rules watch them, nor the stairs' and the dock's) is
   // watched. No closer by kProgressGain for kProgressTicks: she stops, says why as best she can tell (something keeps
@@ -1840,6 +1853,8 @@ class Mind {
   ReflexState reflex() const { return reflex_; }
   EntityId rescue_focus() const { return focus_; }
   float speed_estimate() const { return speed_est_; }
+  float drain_estimate() const { return drain_est_; }      // q45c: battery percent a tick while up, as she has learned it
+  float home_way_scale() const { return home_way_scale_; }
   float tired_floor() const { return tired_floor_; }
 
   // Her drive is charity (Tifa on the Quest, the user's direction of 2
@@ -3041,6 +3056,20 @@ class Mind {
   int exchanges_ = 0;
   bool understood_on_ = true;
   int understood_ = 0;
+  // q45c: whose sentence each recent word was (said, the speaker she took it for), and what need she took from it,
+  // kept kLateMeaningTicks for its meaning, which may come after it (take_late_meaning).
+  struct SaidBy {
+    std::string said;        // the sentence, as the ears' free recognizer heard it (tidied)
+    EntityId who = kNoEntity;
+    Tick at = 0;
+    bool own = false;        // the sentence was the phrase her ears heard, word for word
+    std::string need_about;  // the need she took from the word, or empty
+  };
+  std::vector<SaidBy> said_by_;
+  void take_late_meaning(const Heard& late, const Observation& obs);
+  int late_meanings_ = 0, late_needs_taken_ = 0, late_agreed_ = 0, late_own_words_ = 0, late_unplaced_ = 0;
+  int nos_let_go_ = 0;
+  static constexpr Tick kLateMeaningTicks = 75;  // about 15 s on the headset: the body gives up on a meaning after 10
   static constexpr Tick kExchangeQuiet = 50;   // about 10 s on the headset with no word from them or her
   static constexpr Tick kExchangeUnseen = 15;
   static constexpr float kTripReserve = 10.f;

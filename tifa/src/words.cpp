@@ -448,6 +448,26 @@ std::vector<std::string> need_words_all() {
   return out;
 }
 
+std::vector<NeedCue> need_cues_all() {
+  std::vector<NeedCue> out;
+  for (const auto& e : need_table()) {
+    if (std::any_of(out.begin(), out.end(), [&e](const NeedCue& c) { return c.words == e.words; })) continue;
+    NeedCue c;
+    c.words = e.words;
+    for (size_t i = 0; i < e.doing.size() && i < 2; ++i) c.says.push_back(e.doing[i]);
+    if (!e.thing.empty()) c.says.push_back(e.thing[0]);
+    if (!e.state.empty()) c.says.push_back(e.state[0]);
+    out.push_back(c);
+  }
+  return out;
+}
+
+std::string need_words_of(const std::string& about) {
+  for (const auto& e : need_table())
+    if (about == e.about) return e.words;
+  return std::string();
+}
+
 NeedSaid need_by_words(const std::string& words) {
   NeedSaid out;
   for (const auto& e : need_table())
